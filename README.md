@@ -10,6 +10,10 @@ Live: https://count-trainer-six.vercel.app
 - Deviation drill that quizzes index plays and repeats the ones you miss.
 - Rules: dealer stands on soft 17, double after split, blackjack pays 3:2.
 
+## Also in here
+- Home game (`/play`): private online blackjack with friends, one of you is the bank.
+- Guandan (`/guandan`): the Chinese climbing card game against three computer players, with levels, wild cards, bombs and tribute.
+
 ## How it was checked
 - `npm run sim` plays millions of hands. Over 3M hands, flat-betting basic strategy loses about 0.43%, close to the expected 0.4%; deviations and the bet ramp move it positive.
 - `npm run index-check` measures where each deviation actually flips, so the indices are tested, not just copied from a table.

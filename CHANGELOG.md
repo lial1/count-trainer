@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-21
+- Added Guandan at /guandan ("Guandan" in the trainer header): the four player Chinese climbing game, you and North against East and West, three computer players. Rules follow guandan.org/intros: two decks with four jokers, 27 cards each, counterclockwise play, the seven regular combinations, bombs (4 to 10 of a kind, straight flush between 5 and 6, four jokers on top), level cards above the ace, heart level card wild, promotion by 3, 2 or 1 levels, tribute with the red joker refusal, counts shown only at 10 cards or fewer, and the game is won by winning a hand at ace with the partner not last.
+- Calls the site leaves open, decided here: a random seat leads the first hand; tribute refusal is automatic; if two losers go unranked (the other team took first and second), the one with fewer cards left counts as third; a full house may use a joker pair; no "fail at ace three times, back to 2" rule.
+- guandan-engine.js holds the rules, guandan-bot.js the computer player (rule of thumb, not a search). The game saves in the browser, so a refresh picks it back up.
+- Header links were the default blue on every page; they now match the buttons. On phones the trainer's header buttons wrap to a second row, since six no longer fit in 390px.
+
 ## 2026-11-10
 - Phone pass: the bank's top bar overflowed a 390px screen (475px wide); it now wraps onto its own row with short labels. The table is shorter on phones so table, status and buttons fit on one screen. Bigger phone cards, tighter dealer fan, smaller chips and totals in seats. Each seat shrinks its own cards to fit when splits or a sideways double would spill into the next seat. An automated overlap check (seats, dealer, tray, shoe, notice, chips, totals, results, sideways scroll) passed at 360, 390 and 430px with 6 players, a 3-way split, a double and a 6-card dealer hand, and over 10 live hands at 390px.
 - Peel sound is now a game effect (soft rising build-up, then a reveal sting) instead of a card noise.
