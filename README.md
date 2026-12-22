@@ -12,7 +12,7 @@ Live: https://count-trainer-six.vercel.app
 
 ## Also in here
 - Home game (`/play`): private online blackjack with friends, one of you is the bank.
-- Guandan (`/guandan`): the Chinese climbing card game against three computer players, with levels, wild cards, bombs and tribute.
+- Guandan (`/guandan`): the Chinese climbing card game online with friends. Lobby with two teams (pick or randomize), turn timer, levels, wild cards, bombs and tribute. Hands are sent on a private line per player.
 
 ## How it was checked
 - `npm run sim` plays millions of hands. Over 3M hands, flat-betting basic strategy loses about 0.43%, close to the expected 0.4%; deviations and the bet ramp move it positive.

@@ -1,19 +1,24 @@
-// Guandan against three computer players. You are South, North is your partner.
+// Guandan online. One browser hosts and runs the table (guandan-table.js); friends join with the
+// invite link. Everything goes through the encrypted room in net.js, and each player's hand goes
+// on a private line only that player can read (seal.js).
 
-import { Guandan, legalMoves, returnable, isWild, power, team, tier, BJ, RJ } from './guandan-engine.js';
-import { chooseMove } from './guandan-bot.js';
+import { readingsFor, returnable, isWild, power, tier, BJ, RJ } from './guandan-engine.js';
+import { GuandanTable, cleanName, TIMERS, TOPS } from './guandan-table.js';
+import { openRoom, newKey, validKey } from './net.js';
+import { makeIdentity, tagOf, sharedKey, seal, unseal } from './seal.js';
 import { play as sfx, soundPrefs, setSound } from './sound.js';
 
-const KEY = 'tc-guandan';
-const NAMES = ['You', 'East', 'North', 'West'];
 const PLACES = ['1st', '2nd', '3rd', 'last'];
 const SUIT = { S: '♠', H: '♥', D: '♦', C: '♣' };
 const SUIT_NAME = { S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' };
 const FACE = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
 const TYPE = { single: 'single', pair: 'pair', triple: 'triple', fullhouse: 'full house', straight: 'straight', tube: 'tube', plate: 'plate', bomb: 'bomb', sf: 'straight flush', jokers: 'joker bomb' };
-const BOT_MS = 800;
+const ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const PING_MS = 8000;
+const AWAY_MS = 25000;
 
 const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const face = (rank) => FACE[rank] || String(rank);
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -21,45 +26,394 @@ const el = (tag, cls, text) => {
   if (text !== undefined) node.textContent = text;
   return node;
 };
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
+};
+const hostKey = (c) => `gd-host-${c}`;
+const roomKey = (c) => `gd-key-${c}`;
 
-let g;
-let selected = new Set();
-let hints = null;
-let hintAt = -1;
-let message = '';
-let timer = null;
+let pid = store.get('tc-pid');
+if (!pid) { pid = crypto.randomUUID(); store.set('tc-pid', pid); }
+// ?as=2 makes this tab a separate player, so two people can share one browser.
+const ALT = (new URLSearchParams(location.search).get('as') || '').replace(/[^a-z0-9]/gi, '').slice(0, 8);
+if (ALT) pid = `${pid}:${ALT}`;
+const NAME_KEY = ALT ? `gd-name-${ALT}` : 'gd-name';
 
-function load() {
-  try {
-    const data = JSON.parse(localStorage.getItem(KEY));
-    if (data?.hands?.length === 4) return Guandan.restore(data);
-  } catch { /* start fresh */ }
-  return new Guandan();
+const S = {
+  role: null, code: '', key: '', id: null, room: null, net: 'connecting',
+  view: null, seat: null, hand: [],
+  // host
+  table: null, seen: new Map(), links: new Map(), peers: new Map(), token: null, deadline: 0, turnTimer: 0, botTimer: 0,
+  // guest
+  hostPub: '', hostSecret: null, stateAt: 0, youAt: 0, lastState: 0, hostAt: 0, recvAt: 0, n: 0,
+  queue: Promise.resolve(),
+  selected: new Set(), flash: '', flashTimer: 0, lobbySig: '', endArm: false,
+  heard: ['', '', '', ''], wasMyTurn: false, heardResult: 0,
+};
+
+/* ---------- start ---------- */
+
+async function boot() {
+  S.id = await makeIdentity();
+  const [rawCode = '', rawKey = ''] = location.hash.slice(1).split('.');
+  const code = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!code) { nameCard('create'); return; }
+  S.code = code;
+  const saved = ALT ? null : store.get(hostKey(code));
+  if (!saved) {
+    if (!validKey(rawKey)) { card('<h2>Bad invite link</h2><p class="lede">This link is missing its key. Ask for the invite link again.</p>'); return; }
+    S.key = rawKey;
+    if (cleanName(store.get(NAME_KEY))) startGuest();
+    else nameCard('join');
+    return;
+  }
+  // Only one tab can host a table. If it is already open here, say so instead of fighting over it.
+  const bc = 'BroadcastChannel' in window ? new BroadcastChannel(`gd-host-${code}`) : null;
+  let taken = false;
+  if (bc) {
+    bc.onmessage = (e) => { if (e.data === 'here') taken = true; };
+    bc.postMessage('who');
+  }
+  setTimeout(() => {
+    bc?.close();
+    if (taken) { card('<h2>Already open</h2><p class="lede">This table is open in another tab in this browser. Use that tab.</p>'); return; }
+    let key = store.get(roomKey(code));
+    if (!validKey(key || '')) { key = newKey(); store.set(roomKey(code), key); }
+    history.replaceState(null, '', `#${code}.${key}`);
+    startHost(code, key, GuandanTable.restore(saved));
+  }, 300);
 }
-function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(g)); } catch { /* private window */ }
+window.addEventListener('hashchange', () => location.reload());
+
+function card(html) {
+  $('tableView').hidden = true;
+  $('lobby').hidden = false;
+  $('lobbyCard').innerHTML = html;
 }
 
+function nameCard(mode) {
+  const name = cleanName(store.get(NAME_KEY));
+  card(`
+    <form id="nameForm" data-mode="${mode}">
+      <h2>Guandan</h2>
+      <p class="lede">${mode === 'create' ? 'Four players, two teams. Start a table and send your friends the link.' : 'You have been invited to a table.'}</p>
+      <label for="nameIn">Your name</label>
+      <input class="in" id="nameIn" maxlength="16" autocomplete="nickname" value="${esc(name)}" placeholder="Your name" required>
+      <button class="act primary" type="submit">${mode === 'create' ? 'Create table' : 'Join table'}</button>
+    </form>`);
+  $('nameIn').focus();
+}
+
+function createTable(name) {
+  const code = Array.from(crypto.getRandomValues(new Uint32Array(6)), (n) => ALPHA[n % ALPHA.length]).join('');
+  const key = newKey();
+  store.set(roomKey(code), key);
+  history.replaceState(null, '', `#${code}.${key}`);
+  startHost(code, key, new GuandanTable(pid, name, store.get('gd-cfg') || {}));
+}
+
+/* ---------- host ---------- */
+
+async function startHost(code, key, table) {
+  S.role = 'host';
+  S.code = code;
+  S.key = key;
+  S.table = table;
+  S.net = 'connecting';
+  if ('BroadcastChannel' in window) {
+    S.hostChannel = new BroadcastChannel(`gd-host-${code}`);
+    S.hostChannel.onmessage = (e) => { if (e.data === 'who') S.hostChannel.postMessage('here'); };
+  }
+  publish();
+  S.room = await openRoom(code, key, {
+    subs: ['in'],
+    onStatus: (st) => { const was = S.net; S.net = st; if (st === 'online' && was !== 'online') publish(false); else draw(); },
+    onMessage: (_, m) => { S.queue = S.queue.then(() => onHostMsg(m)).catch(() => {}); },
+  });
+  // Re-send the table now and then, so players can tell the host is still here.
+  setInterval(() => publish(false, false), PING_MS);
+}
+
+// Starts the turn timer and wakes computer players whenever the table waits on someone new.
+function arm() {
+  const t = S.table;
+  const token = t.turnToken();
+  if (token === S.token) return;
+  S.token = token;
+  clearTimeout(S.turnTimer);
+  clearTimeout(S.botTimer);
+  S.deadline = 0;
+  const people = t.waitingOn().filter((s) => !t.isBot(s));
+  if (t.cfg.timer && people.length) {
+    S.deadline = Date.now() + t.cfg.timer * 1000;
+    S.turnTimer = setTimeout(() => {
+      for (const s of people) { try { t.timeout(s); } catch { /* they moved first */ } }
+      publish();
+    }, t.cfg.timer * 1000);
+  }
+  if (t.game?.phase === 'play' && t.isBot(t.game.turn)) {
+    S.botTimer = setTimeout(() => {
+      try { t.botStep(); } catch { /* table changed */ }
+      publish();
+    }, t.game.trick ? 900 : 1400);
+  }
+}
+
+function publish(save = true, priv = true) {
+  const t = S.table;
+  if (save) store.set(hostKey(S.code), t);
+  arm();
+  const now = Date.now();
+  const online = new Set([pid, ...[...S.seen].filter(([, at]) => now - at < AWAY_MS).map(([id]) => id)]);
+  const tags = new Map([[pid, S.id.tag], ...[...S.peers].map(([id, link]) => [id, link.tag])]);
+  S.view = { ...t.view({ online, tags, deadline: S.deadline }), hostPub: S.id.pub };
+  S.seat = t.seatOf(pid);
+  S.hand = t.handOf(pid);
+  S.room?.publish('state', { t: 'state', view: S.view, at: now }, true);
+  if (priv) for (const p of t.players) if (p.pid !== pid) tell(p.pid, { t: 'you', seat: p.seat, hand: t.handOf(p.pid), at: now });
+  draw();
+}
+
+async function tell(who, data) {
+  const link = S.peers.get(who);
+  if (!link || !S.room) return;
+  S.room.publish(`to/${link.tag}`, await seal(link.key, data));
+}
+
+async function onHostMsg(m) {
+  if (!m || typeof m.pub !== 'string' || m.pub.length > 200) return;
+  let link = S.links.get(m.pub);
+  if (!link) {
+    try { link = { key: await sharedKey(S.id.privateKey, m.pub), tag: await tagOf(m.pub), n: 0 }; } catch { return; }
+    if (S.links.size > 60) S.links.clear();
+    S.links.set(m.pub, link);
+  }
+  let msg;
+  try { msg = await unseal(link.key, m); } catch { return; }
+  // The counter stops an old move from being sent again by someone else at the table.
+  if (!msg || typeof msg.pid !== 'string' || !(msg.n > link.n)) return;
+  link.n = msg.n;
+  const who = msg.pid.slice(0, 64);
+  if (who === pid) return;
+  const fresh = S.peers.get(who) !== link;
+  S.peers.set(who, link);
+  const away = !S.seen.has(who) || Date.now() - S.seen.get(who) > AWAY_MS;
+  S.seen.set(who, Date.now());
+  if (msg.t === 'ping') {
+    if (fresh || away) publish(false);
+    return;
+  }
+  try { apply(who, msg); } catch (e) {
+    tell(who, { t: 'err', text: e.message });
+    if (fresh) publish(false);
+    return;
+  }
+  publish();
+}
+
+function apply(who, msg) {
+  const t = S.table;
+  const host = who === pid;
+  if (msg.t === 'hello') t.join(who, msg.name);
+  else if (msg.t === 'sit') t.sit(who, Number(msg.seat));
+  else if (msg.t === 'stand') t.stand(who);
+  else if (['play', 'pass', 'give', 'next'].includes(msg.t)) t.act(who, msg);
+  else if (!host) throw new Error('Only the host can do that');
+  else if (msg.t === 'cfg') { t.setCfg(msg.cfg); store.set('gd-cfg', t.cfg); }
+  else if (msg.t === 'shuffle') t.randomize();
+  else if (msg.t === 'kick') t.remove(Number(msg.seat));
+  else if (msg.t === 'start') t.start();
+  else if (msg.t === 'lobby') t.toLobby();
+}
+
+/* ---------- guest ---------- */
+
+async function startGuest() {
+  S.role = 'guest';
+  draw();
+  S.room = await openRoom(S.code, S.key, {
+    subs: ['state', `to/${S.id.tag}`],
+    onStatus: (st) => {
+      if (st === 'online') hello();
+      else S.net = 'connecting';
+      draw();
+    },
+    onMessage: (topic, m) => { S.queue = S.queue.then(() => onGuestMsg(topic, m)).catch(() => {}); },
+  });
+  setInterval(() => {
+    if (!S.room?.online) return;
+    send({ t: 'ping' }, true);
+    const away = !S.lastState || Date.now() - S.lastState > AWAY_MS;
+    if (away && S.net !== 'away') { S.net = 'away'; draw(); }
+  }, PING_MS);
+}
+
+async function onGuestMsg(topic, m) {
+  if (topic === 'state') {
+    // Two brokers can deliver out of order. Keep the newest table.
+    if (!m || m.t !== 'state' || !m.view || m.at < S.stateAt) return;
+    S.stateAt = m.at;
+    if (m.view.hostPub !== S.hostPub) {
+      S.hostSecret = await sharedKey(S.id.privateKey, m.view.hostPub);
+      S.hostPub = m.view.hostPub;
+      hello();
+    }
+    S.view = m.view;
+    S.hostAt = m.at;
+    S.recvAt = Date.now();
+    S.lastState = Date.now();
+    S.net = 'online';
+    draw();
+    return;
+  }
+  if (!S.hostSecret) return;
+  let msg;
+  try { msg = await unseal(S.hostSecret, m); } catch { return; }
+  if (msg.t === 'you') {
+    if (msg.at < S.youAt) return;
+    S.youAt = msg.at;
+    S.seat = msg.seat;
+    S.hand = Array.isArray(msg.hand) ? msg.hand : [];
+    draw();
+  } else if (msg.t === 'err') flash(msg.text);
+}
+
+function hello() {
+  send({ t: 'hello', name: cleanName(store.get(NAME_KEY)) }, true);
+}
+
+async function send(msg, quiet = false) {
+  if (!S.room?.online || !S.hostSecret) {
+    if (!quiet) flash('Not connected to the table yet');
+    return;
+  }
+  S.n = Math.max(S.n + 1, Date.now());
+  const sealed = await seal(S.hostSecret, { ...msg, pid, n: S.n });
+  S.room.publish('in', { pub: S.id.pub, ...sealed });
+}
+
+// A move by whoever is at this browser.
+function act(msg) {
+  if (S.role === 'host') {
+    try { apply(pid, msg); } catch (e) { flash(e.message); return; }
+    publish();
+  } else send(msg);
+}
+
+function flash(text) {
+  S.flash = text;
+  clearTimeout(S.flashTimer);
+  S.flashTimer = setTimeout(() => { S.flash = ''; draw(); }, 4000);
+  draw();
+}
+
+/* ---------- lobby ---------- */
+
+const isHost = () => S.role === 'host';
+const inviteUrl = () => `${location.origin}${location.pathname}#${S.code}.${S.key}`;
+const netNote = () => (S.net === 'away' ? 'The host is away' : S.net !== 'online' ? 'Connecting…' : '');
+
+function draw() {
+  const v = S.view;
+  $('openSettings').hidden = !v;
+  if (!v) { card('<h2>Guandan</h2><p class="lede">Connecting to the table…</p>'); return; }
+  if (v.phase === 'lobby') renderLobby(v);
+  else {
+    S.lobbySig = '';
+    $('lobby').hidden = true;
+    $('tableView').hidden = false;
+    renderGame(v);
+  }
+}
+
+function cfgLine(cfg) {
+  return [
+    cfg.timer ? `${cfg.timer}s a turn` : 'No turn timer',
+    `Play to ${cfg.top === 14 ? 'ace' : face(cfg.top)}`,
+    cfg.tribute ? 'Tribute on' : 'Tribute off',
+  ].join(' · ');
+}
+
+function renderLobby(v) {
+  // The table is re-sent every few seconds. Only redraw when something changed, so an open menu stays open.
+  const sig = JSON.stringify([v.seats, v.waiting, v.cfg, v.canStart, S.role, S.flash, netNote()]);
+  $('tableView').hidden = true;
+  $('lobby').hidden = false;
+  if (sig === S.lobbySig) return;
+  S.lobbySig = sig;
+  const host = isHost();
+  const hostName = v.seats.concat(v.waiting).find((p) => p?.host)?.name || 'the host';
+  const slot = (s) => {
+    const p = v.seats[s];
+    if (!p) return `<button class="slot open" data-sit="${s}">Sit here</button>`;
+    const mine = p.tag === S.id.tag;
+    const side = mine ? '<button class="ghost" data-stand>Leave</button>'
+      : host ? `<button class="ghost" data-kick="${s}" aria-label="Remove ${esc(p.name)}">✕</button>` : '';
+    return `<div class="slot${mine ? ' me' : ''}${p.online ? '' : ' away'}"><span>${esc(p.name)}${p.host ? ' <b title="Host">★</b>' : ''}</span>${side}</div>`;
+  };
+  const opt = (vals, cur, fmt) => vals.map((x) => `<option value="${x}" ${x === cur ? 'selected' : ''}>${fmt(x)}</option>`).join('');
+  const settings = host ? `
+    <div class="grid2">
+      <div><label for="cfgTimer">Turn timer</label><select class="in" id="cfgTimer">${opt(TIMERS, v.cfg.timer, (x) => (x ? `${x} seconds` : 'Off'))}</select></div>
+      <div><label for="cfgTop">Play to</label><select class="in" id="cfgTop">${opt(TOPS, v.cfg.top, (x) => (x === 14 ? 'Ace' : face(x)))}</select></div>
+    </div>
+    <label class="check-row"><input type="checkbox" id="cfgTribute" ${v.cfg.tribute ? 'checked' : ''}> Tribute between hands</label>
+    <label class="check-row"><input type="checkbox" id="cfgBots" ${v.cfg.bots ? 'checked' : ''}> Computer players in empty seats</label>`
+    : `<p class="lede cfg">${cfgLine(v.cfg)}</p>`;
+  $('lobbyCard').innerHTML = `
+    <h2>Guandan</h2>
+    <div class="teams">
+      <div class="team"><h3>Team 1</h3>${slot(0)}${slot(2)}</div>
+      <div class="team"><h3>Team 2</h3>${slot(1)}${slot(3)}</div>
+    </div>
+    ${v.waiting.length ? `<p class="lede waiting">Not seated: ${v.waiting.map((p) => esc(p.name)).join(', ')}</p>` : ''}
+    <div class="lobby-row">
+      <button class="act" id="copyInvite">Copy invite link</button>
+      ${host ? '<button class="act" id="shuffle">Randomize teams</button>' : ''}
+    </div>
+    ${settings}
+    ${host ? `<button class="act primary" id="start" ${v.canStart ? '' : 'disabled'}>Start game</button>` : `<p class="lede">Waiting for ${esc(hostName)} to start</p>`}
+    <p class="err">${esc(S.flash || netNote())}</p>`;
+}
+
+/* ---------- table ---------- */
+
+const me = () => S.seat ?? 0;
+const playing = () => S.seat !== null && S.seat !== undefined;
+const rel = (seat) => (seat - me() + 4) % 4;
+const nameOf = (v, seat) => (playing() && seat === me() ? 'You' : v.seats[seat]?.name || 'Empty seat');
+const lower = (name) => (name === 'You' ? 'you' : name);
 const cardName = (c) => (c.rank === RJ ? 'red joker' : c.rank === BJ ? 'black joker' : `${face(c.rank)}${SUIT[c.suit]}`);
 
-function cardEl(c, tag = 'div') {
+function cardEl(c, level, tag = 'div') {
   const joker = c.rank >= BJ;
   const red = c.rank === RJ || c.suit === 'H' || c.suit === 'D';
   const node = el(tag, `card${red ? ' red' : ''}${joker ? ' joker' : ''}`);
-  if (!joker && c.rank === g.level) node.classList.add('lvl');
-  if (isWild(c, g.level)) node.classList.add('wild');
+  const wild = isWild(c, level);
+  if (!joker && c.rank === level) node.classList.add('lvl');
+  if (wild) node.classList.add('wild');
   const corner = el('span', 'corner', joker ? 'JK' : face(c.rank));
   corner.append(el('i', '', joker ? '★' : SUIT[c.suit]));
   node.append(corner, el('span', 'pip', joker ? '★' : SUIT[c.suit]));
-  node.setAttribute('aria-label', joker ? cardName(c) : `${face(c.rank)} of ${SUIT_NAME[c.suit]}${isWild(c, g.level) ? ', wild' : ''}`);
+  node.setAttribute('aria-label', joker ? cardName(c) : `${face(c.rank)} of ${SUIT_NAME[c.suit]}${wild ? ', wild' : ''}`);
   return node;
 }
 
-const myTurn = () => g.phase === 'play' && g.turn === 0;
+const myTurn = (g) => playing() && g.phase === 'play' && g.turn === me();
+const iOwe = (g) => playing() && g.owes.includes(me());
 // Nothing has been played yet this hand.
-const opening = () => !g.trick && g.shown.every((x) => x === null) && !g.finished.length;
+const opening = (g) => g.by === null && g.shown.every((x) => x === null) && !g.finished.length;
 
-function renderBar() {
+function secondsLeft(v) {
+  if (!v.deadline) return null;
+  const hostNow = isHost() ? Date.now() : S.hostAt + (Date.now() - S.recvAt);
+  return Math.max(0, Math.ceil((v.deadline - hostNow) / 1000));
+}
+
+function renderBar(v) {
+  const g = v.g;
   const bar = $('bar');
   bar.textContent = '';
   const chip = (html, on) => {
@@ -69,76 +423,85 @@ function renderBar() {
   };
   chip(`Level <b>${face(g.level)}</b>`);
   chip(`Wild <b>${face(g.level)}</b><span class="heart">♥</span>`);
-  chip(`You + North <b>${face(g.levels[0])}</b>`, g.levelTeam === 0);
-  chip(`East + West <b>${face(g.levels[1])}</b>`, g.levelTeam === 1);
+  const mine = me() % 2;
+  for (const t of [mine, 1 - mine]) {
+    chip(`${esc(nameOf(v, t))} + ${esc(nameOf(v, t + 2))} <b>${face(g.levels[t])}</b>`, g.levelTeam === t);
+  }
 }
 
-function renderSeats() {
-  for (const s of [1, 2, 3]) {
-    const seat = $(`seat${s}`);
+function renderSeats(v) {
+  const g = v.g;
+  for (let s = 0; s < 4; s += 1) {
+    const r = rel(s);
+    if (r === 0) continue;
+    const seat = $(`seat${r}`);
+    const p = v.seats[s];
     seat.textContent = '';
     seat.classList.toggle('turn', g.phase === 'play' && g.turn === s);
-    const name = el('div', 'gd-name', NAMES[s]);
-    if (s === 2) name.append(el('small', '', 'partner'));
+    seat.classList.toggle('away', Boolean(p && !p.online));
+    const name = el('div', 'gd-name', p?.name || '');
+    if (playing() && r === 2) name.append(el('small', '', 'partner'));
     seat.append(name);
-    const left = g.hands[s].length;
     const place = g.finished.indexOf(s);
     if (place >= 0) seat.append(el('div', 'gd-place', PLACES[place]));
     else {
       // Counts are only called at 10 cards or fewer.
-      const back = el('div', 'gd-back', left <= 10 ? String(left) : '');
-      back.setAttribute('aria-label', left <= 10 ? `${left} cards left` : 'More than 10 cards');
+      const left = g.counts[s];
+      const back = el('div', 'gd-back', left === null ? '' : String(left));
+      back.setAttribute('aria-label', left === null ? 'More than 10 cards' : `${left} cards left`);
       seat.append(back);
     }
   }
 }
 
-function renderPlays() {
+function renderPlays(v) {
+  const g = v.g;
   for (let s = 0; s < 4; s += 1) {
-    const zone = $(`play${s}`);
+    const zone = $(`play${rel(s)}`);
     zone.textContent = '';
     const shown = g.shown[s];
-    zone.classList.toggle('top', Boolean(g.trick && g.trick.by === s));
+    zone.classList.toggle('top', g.by === s);
     if (shown === 'pass') zone.append(el('span', 'gd-pass', 'Pass'));
     else if (shown) {
       const row = el('div', 'cards');
       const order = [...shown.cards].sort((a, b) => (isWild(a, g.level) - isWild(b, g.level)) || a.rank - b.rank);
-      for (const c of order) row.append(cardEl(c));
-      row.setAttribute('aria-label', `${NAMES[s]}: ${TYPE[shown.type]}`);
+      for (const c of order) row.append(cardEl(c, g.level));
+      row.setAttribute('aria-label', `${nameOf(v, s)}: ${TYPE[shown.type]}`);
       zone.append(row);
     }
   }
 }
 
-function tributeLines() {
-  const t = g.tribute;
+function tributeLines(v) {
+  const t = v.g.tribute;
   if (!t) return [];
   if (t.refused) {
-    const who = t.payers.map((s) => NAMES[s]).join(' and ');
-    return [`${who} ${t.payers.length === 1 && t.payers[0] !== 0 ? 'holds' : 'hold'} both red jokers, so no tribute.`];
+    const who = t.payers.map((s) => nameOf(v, s));
+    const one = who.length === 1 && who[0] !== 'You';
+    return [`${who.join(' and ')} ${one ? 'holds' : 'hold'} both red jokers, so no tribute.`];
   }
   return t.pays.map((p) => {
-    const gave = `${NAMES[p.from]} gave ${NAMES[p.to] === 'You' ? 'you' : NAMES[p.to]} the ${cardName(p.card)}`;
+    const gave = `${nameOf(v, p.from)} gave ${lower(nameOf(v, p.to))} the ${cardName(p.card)}`;
     return p.back ? `${gave} and got the ${cardName(p.back)} back.` : `${gave}.`;
   });
 }
 
-function renderNotice() {
+function renderNotice(v) {
+  const g = v.g;
   const box = $('notice');
   box.textContent = '';
   if (g.phase === 'done' || g.phase === 'over') {
     const r = g.result;
-    const us = r.team === 0;
-    const names = us ? 'You and North' : 'East and West';
-    box.append(el('h3', '', g.phase === 'over' ? `${names} win the game` : us ? 'Your team takes the hand' : 'East and West take the hand'));
-    box.append(el('p', '', r.order.map((s, i) => `${NAMES[s]} ${PLACES[i]}`).join(', ')));
+    const names = `${nameOf(v, r.order[0])} and ${lower(nameOf(v, (r.order[0] + 2) % 4))}`;
+    box.append(el('h3', '', `${names} ${g.phase === 'over' ? 'win the game' : 'take the hand'}`));
+    box.append(el('p', '', r.order.map((s, i) => `${nameOf(v, s)} ${PLACES[i]}`).join(', ')));
     if (g.phase === 'done') {
-      box.append(el('p', '', r.to > r.from ? `${names} go up ${r.to - r.from}, to level ${face(r.to)}.` : `${names} stay at ace. Partner has to finish better than last.`));
+      box.append(el('p', '', r.to > r.from ? `Up ${r.to - r.from}, to level ${face(r.to)}.` : `Still at ${face(r.to)}. The partner has to finish better than last.`));
     }
     return;
   }
-  if (opening()) {
-    const lines = tributeLines();
+  if (opening(g)) {
+    const lines = tributeLines(v);
     if (lines.length) {
       box.append(el('h3', '', 'Tribute'));
       for (const line of lines) box.append(el('p', '', line));
@@ -146,20 +509,22 @@ function renderNotice() {
   }
 }
 
-function freshIds() {
+function freshIds(g) {
   const ids = new Set();
-  if (!g.tribute || !opening()) return ids;
+  if (!g.tribute || !opening(g) || !playing()) return ids;
   for (const p of g.tribute.pays) {
-    if (p.to === 0) ids.add(p.card.id);
-    if (p.from === 0 && p.back) ids.add(p.back.id);
+    if (p.to === me()) ids.add(p.card.id);
+    if (p.from === me() && p.back) ids.add(p.back.id);
   }
   return ids;
 }
 
-function renderHand() {
+function renderHand(v) {
+  const g = v.g;
   const box = $('hand');
   box.textContent = '';
-  const hand = g.hands[0];
+  const hand = playing() ? S.hand : [];
+  for (const id of S.selected) if (!hand.some((c) => c.id === id)) S.selected.delete(id);
   if (!hand.length) { box.style.height = '0px'; return; }
   const cols = [];
   for (const c of hand) {
@@ -175,234 +540,255 @@ function renderHand() {
   const tallest = Math.max(...cols.map((c) => c.cards.length));
   box.style.setProperty('--cw', `${cw}px`);
   box.style.height = `${(tallest - 1) * down + cw * 1.4 + 14}px`;
-  const giving = g.owes(0);
-  const allowed = giving ? new Set(returnable(hand, g.level).map((c) => c.id)) : null;
-  const fresh = freshIds();
+  const allowed = iOwe(g) ? new Set(returnable(hand, g.level).map((c) => c.id)) : null;
+  const fresh = freshIds(g);
   cols.forEach((col, i) => {
     col.cards.forEach((c, j) => {
-      const b = cardEl(c, 'button');
+      const b = cardEl(c, g.level, 'button');
       b.type = 'button';
+      b.dataset.card = c.id;
       b.style.left = `${left + i * step}px`;
       b.style.top = `${12 + j * down}px`;
       b.style.zIndex = String(j + 1);
-      if (selected.has(c.id)) b.classList.add('sel');
+      if (S.selected.has(c.id)) b.classList.add('sel');
       if (fresh.has(c.id)) b.classList.add('fresh');
-      b.setAttribute('aria-pressed', String(selected.has(c.id)));
+      b.setAttribute('aria-pressed', String(S.selected.has(c.id)));
       if (allowed && !allowed.has(c.id)) { b.classList.add('dim'); b.disabled = true; }
-      b.addEventListener('click', () => tap(c.id));
       box.append(b);
     });
   });
 }
 
-function tap(id) {
-  if (g.owes(0)) selected = new Set(selected.has(id) ? [] : [id]);
-  else if (selected.has(id)) selected.delete(id);
-  else selected.add(id);
-  message = '';
-  hintAt = -1;
-  renderHand();
-  renderControls();
+const picked = () => S.hand.filter((c) => S.selected.has(c.id));
+
+function statusText(v) {
+  const g = v.g;
+  if (S.flash) return S.flash;
+  const net = netNote();
+  if (net) return net;
+  const left = secondsLeft(v);
+  const clock = left === null ? '' : ` · ${left}s`;
+  if (g.phase === 'over' || g.phase === 'done') return '';
+  if (g.phase === 'return') {
+    if (iOwe(g)) {
+      const pay = g.tribute.pays.find((p) => p.to === me() && !p.back);
+      return `Give ${nameOf(v, pay.from)} back a card, 10 or lower${clock}`;
+    }
+    return `Waiting for ${g.owes.map((s) => nameOf(v, s)).join(' and ')} to give a card back${clock}`;
+  }
+  if (myTurn(g)) return `${g.by === null ? 'Your lead' : 'Your turn'}${clock}`;
+  const place = playing() ? g.finished.indexOf(me()) : -1;
+  const turn = `${nameOf(v, g.turn)}'s turn${clock}`;
+  return place >= 0 ? `You are out ${PLACES[place]} · ${turn}` : turn;
 }
 
-const picked = () => g.hands[0].filter((c) => selected.has(c.id));
+function renderStatus(v) {
+  const status = $('status');
+  status.classList.toggle('bad', Boolean(S.flash));
+  status.textContent = statusText(v);
+}
 
-function button(label, fn, { primary = false, disabled = false, key = '' } = {}) {
+function button(label, id, { primary = false, disabled = false, key = '', data = {} } = {}) {
   const b = el('button', `act${primary ? ' primary' : ''}`, label);
   b.type = 'button';
+  if (id) b.id = id;
   b.disabled = disabled;
+  Object.assign(b.dataset, data);
   if (key) b.append(el('kbd', '', key));
-  b.addEventListener('click', fn);
   return b;
 }
 
-function renderControls() {
+function renderControls(v) {
+  const g = v.g;
   const box = $('controls');
-  const status = $('status');
   box.textContent = '';
-  status.classList.toggle('bad', Boolean(message));
-  const say = (text) => { status.textContent = message || text; };
-
   if (g.phase === 'over') {
-    say('');
-    box.append(button('New game', newGame, { primary: true }));
+    if (isHost()) box.append(button('Back to lobby', 'toLobby', { primary: true }));
     return;
   }
+  if (!playing()) return;
   if (g.phase === 'done') {
-    say('');
-    box.append(button('Next hand', nextHand, { primary: true, key: 'Enter' }));
+    box.append(button('Next hand', 'nextHand', { primary: true, key: 'Enter' }));
     return;
   }
-  const owed = g.owes(0);
-  if (owed) {
-    say(`Give ${NAMES[owed.from]} back a card, 10 or lower`);
-    box.append(button('Give', giveBack, { primary: true, disabled: selected.size !== 1, key: 'Enter' }));
+  if (g.phase === 'return') {
+    if (iOwe(g)) box.append(button('Give', 'giveBack', { primary: true, disabled: S.selected.size !== 1, key: 'Enter' }));
     return;
   }
-  if (!myTurn()) {
-    const place = g.finished.indexOf(0);
-    say(place >= 0 ? `You are out ${PLACES[place]}` : `${NAMES[g.turn]}'s turn`);
-    return;
-  }
+  if (!myTurn(g)) return;
   const cards = picked();
-  const options = cards.length ? g.readings(cards) : [];
-  const stuck = g.trick && !legalMoves(g.hands[0], g.level, g.trick.move).length;
-  say(!g.trick ? 'Your lead' : stuck ? 'Nothing in your hand beats that' : 'Your turn');
-  box.append(button('Pass', pass, { disabled: !g.trick, primary: Boolean(stuck), key: 'P' }));
-  box.append(button('Hint', hint, { disabled: Boolean(stuck), key: 'H' }));
+  const options = cards.length ? readingsFor(cards, g.level, g.move) : [];
+  box.append(button('Pass', 'pass', { disabled: g.by === null, key: 'P' }));
   // Two wilds can turn the same six cards into a tube or a plate, so the leader picks.
   const plain = options.filter((r) => !tier(r));
-  if (!g.trick && !tier(options[0] || {}) && plain.length > 1) {
-    for (const r of plain) box.append(button(`Play as ${TYPE[r.type]}`, () => playCards(r.type), { primary: true }));
+  if (g.by === null && options.length && !tier(options[0]) && plain.length > 1) {
+    for (const r of plain) box.append(button(`Play as ${TYPE[r.type]}`, '', { primary: true, data: { play: r.type } }));
   } else {
-    box.append(button('Play', () => playCards(), { primary: !stuck, disabled: !options.length, key: 'Enter' }));
+    box.append(button('Play', '', { primary: true, disabled: !options.length, key: 'Enter', data: { play: '' } }));
   }
 }
 
-function render() {
-  renderBar();
-  renderSeats();
-  renderPlays();
-  renderNotice();
-  renderHand();
-  renderControls();
+function sounds(v) {
+  const g = v.g;
+  g.shown.forEach((shown, s) => {
+    const sig = shown && shown !== 'pass' ? `${g.handNo}:${shown.cards.map((c) => c.id).join()}` : '';
+    if (sig && sig !== S.heard[s]) sfx(tier(shown) ? 'reveal' : 'deal');
+    S.heard[s] = sig;
+  });
+  const mine = myTurn(g) || iOwe(g);
+  if (mine && !S.wasMyTurn) sfx('turn');
+  S.wasMyTurn = mine;
+  if ((g.phase === 'done' || g.phase === 'over') && S.heardResult !== g.handNo) {
+    S.heardResult = g.handNo;
+    if (playing()) sfx(g.result.order[0] % 2 === me() % 2 ? 'win' : 'lose');
+  }
 }
 
-function settle() {
-  selected = new Set();
-  hints = null;
-  hintAt = -1;
-  message = '';
-  save();
-  render();
-  if (g.phase === 'done' || g.phase === 'over') sfx(g.result.team === 0 ? 'win' : 'lose');
-  else if (myTurn()) sfx('turn');
-  drive();
+function renderGame(v) {
+  renderBar(v);
+  renderSeats(v);
+  renderPlays(v);
+  renderNotice(v);
+  renderHand(v);
+  renderStatus(v);
+  renderControls(v);
+  sounds(v);
 }
 
-function drive() {
-  clearTimeout(timer);
-  if (g.phase !== 'play' || g.turn === 0) return;
-  // A beat longer before a new lead, so the passes can be read.
-  timer = setTimeout(() => {
-    const seat = g.turn;
-    const m = chooseMove(g, seat);
-    if (m) {
-      const made = g.play(seat, m.cards.map((c) => c.id), m.type);
-      sfx(tier(made) ? 'reveal' : 'deal');
-    } else g.pass(seat);
-    settle();
-  }, g.trick ? BOT_MS : BOT_MS * 1.5);
+setInterval(() => {
+  if (S.view?.phase === 'game' && S.view.deadline) renderStatus(S.view);
+}, 500);
+
+/* ---------- moves ---------- */
+
+function tapCard(id) {
+  const g = S.view?.g;
+  if (!g) return;
+  if (iOwe(g)) S.selected = new Set(S.selected.has(id) ? [] : [id]);
+  else if (S.selected.has(id)) S.selected.delete(id);
+  else S.selected.add(id);
+  renderHand(S.view);
+  renderControls(S.view);
 }
 
 function playCards(type) {
-  if (!myTurn()) return;
-  try {
-    const made = g.play(0, [...selected], type);
-    sfx(tier(made) ? 'reveal' : 'deal');
-    settle();
-  } catch (err) {
-    message = err.message;
-    renderControls();
+  const g = S.view?.g;
+  if (!g || !myTurn(g)) return;
+  const cards = picked();
+  if (!cards.length) return;
+  if (!readingsFor(cards, g.level, g.move).length) {
+    flash(g.by === null ? 'Those cards do not go together' : 'That does not beat the cards on the table');
+    return;
   }
+  act({ t: 'play', ids: cards.map((c) => c.id), type: type || undefined });
+  S.selected = new Set();
 }
 
 function pass() {
-  if (!myTurn() || !g.trick) return;
-  g.pass(0);
-  settle();
-}
-
-function hint() {
-  if (!myTurn()) return;
-  if (!hints) {
-    const sig = (m) => m.cards.map((c) => c.id).sort((a, b) => a - b).join(',');
-    const seen = new Set();
-    const first = chooseMove(g, 0);
-    const rest = legalMoves(g.hands[0], g.level, g.trick?.move)
-      .sort((a, b) => tier(a) - tier(b) || a.key - b.key || a.cards.length - b.cards.length);
-    hints = [first, ...rest].filter((m) => m && !seen.has(sig(m)) && seen.add(sig(m)));
-  }
-  if (!hints.length) return;
-  hintAt = (hintAt + 1) % hints.length;
-  selected = new Set(hints[hintAt].cards.map((c) => c.id));
-  message = '';
-  renderHand();
-  renderControls();
+  const g = S.view?.g;
+  if (!g || !myTurn(g) || g.by === null) return;
+  act({ t: 'pass' });
+  S.selected = new Set();
 }
 
 function giveBack() {
-  if (!g.owes(0) || selected.size !== 1) return;
-  try {
-    g.giveBack(0, [...selected][0]);
-    sfx('deal');
-    settle();
-  } catch (err) {
-    message = err.message;
-    renderControls();
+  const g = S.view?.g;
+  if (!g || !iOwe(g) || S.selected.size !== 1) return;
+  act({ t: 'give', id: [...S.selected][0] });
+  S.selected = new Set();
+}
+
+/* ---------- settings ---------- */
+
+function openSettings() {
+  const v = S.view;
+  const prefs = soundPrefs();
+  const opt = (vals, cur, fmt) => vals.map((x) => `<option value="${x}" ${x === cur ? 'selected' : ''}>${fmt(x)}</option>`).join('');
+  const inGame = v?.phase === 'game';
+  $('setBody').innerHTML = `
+    <div class="field"><label for="setSound">Sound</label><input type="checkbox" id="setSound" ${prefs.on ? 'checked' : ''}></div>
+    <div class="field"><label for="setVol">Volume</label><input type="range" id="setVol" min="0" max="1" step="0.05" value="${prefs.volume}"></div>
+    ${isHost() && inGame ? `<div class="field"><label for="setTimer">Turn timer</label><select id="setTimer">${opt(TIMERS, v.cfg.timer, (x) => (x ? `${x} seconds` : 'Off'))}</select></div>` : ''}
+    ${!isHost() && inGame ? `<p class="lede cfg">${cfgLine(v.cfg)}</p>` : ''}
+    <div class="row-actions">
+      <button class="act" id="copyInvite">Copy invite link</button>
+      ${isHost() && inGame ? '<button class="act" id="endGame">End game</button>' : ''}
+    </div>`;
+  $('setDlg').showModal();
+}
+
+async function copyInvite() {
+  try { await navigator.clipboard.writeText(inviteUrl()); flash('Invite link copied'); } catch { flash(inviteUrl()); }
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if ('close' in t.dataset) { t.closest('dialog').close(); return; }
+  if (t.dataset.card) tapCard(Number(t.dataset.card));
+  else if ('play' in t.dataset) playCards(t.dataset.play);
+  else if (t.id === 'pass') pass();
+  else if (t.id === 'giveBack') giveBack();
+  else if (t.id === 'nextHand') act({ t: 'next' });
+  else if (t.id === 'toLobby') act({ t: 'lobby' });
+  else if (t.dataset.sit) act({ t: 'sit', seat: Number(t.dataset.sit) });
+  else if ('stand' in t.dataset) act({ t: 'stand' });
+  else if (t.dataset.kick) act({ t: 'kick', seat: Number(t.dataset.kick) });
+  else if (t.id === 'shuffle') act({ t: 'shuffle' });
+  else if (t.id === 'start') act({ t: 'start' });
+  else if (t.id === 'copyInvite') copyInvite();
+  else if (t.id === 'openSettings') openSettings();
+  else if (t.id === 'openRules') $('rules').showModal();
+  else if (t.id === 'endGame') {
+    // Ending the game takes a second tap, so a stray tap does not throw it away.
+    if (!S.endArm) {
+      S.endArm = true;
+      t.textContent = 'End it for everyone?';
+      setTimeout(() => { S.endArm = false; if (t.isConnected) t.textContent = 'End game'; }, 3000);
+      return;
+    }
+    S.endArm = false;
+    $('setDlg').close();
+    act({ t: 'lobby' });
   }
-}
-
-function nextHand() {
-  if (g.phase !== 'done') return;
-  g.deal();
-  sfx('deal');
-  settle();
-}
-
-function newGame() {
-  clearTimeout(timer);
-  g = new Guandan();
-  settle();
-}
-
-// New game mid-game takes a second tap, so a stray tap does not throw the game away.
-let armed = null;
-$('newGame').addEventListener('click', (e) => {
-  const b = e.currentTarget;
-  if (g.phase === 'over' || armed) {
-    clearTimeout(armed);
-    armed = null;
-    b.textContent = 'New game';
-    newGame();
-    return;
-  }
-  b.textContent = 'Start over?';
-  armed = setTimeout(() => { armed = null; b.textContent = 'New game'; }, 3000);
 });
 
-const soundBtn = $('soundBtn');
-const showSound = () => {
-  const on = soundPrefs().on;
-  soundBtn.textContent = on ? '🔊' : '🔇';
-  soundBtn.setAttribute('aria-label', on ? 'Sound on' : 'Sound off');
-  soundBtn.setAttribute('aria-pressed', String(on));
-};
-soundBtn.addEventListener('click', () => { setSound({ on: !soundPrefs().on }); showSound(); });
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.id === 'cfgTimer' || t.id === 'setTimer') act({ t: 'cfg', cfg: { timer: Number(t.value) } });
+  else if (t.id === 'cfgTop') act({ t: 'cfg', cfg: { top: Number(t.value) } });
+  else if (t.id === 'cfgTribute') act({ t: 'cfg', cfg: { tribute: t.checked } });
+  else if (t.id === 'cfgBots') act({ t: 'cfg', cfg: { bots: t.checked } });
+  else if (t.id === 'setSound') setSound({ on: t.checked });
+  else if (t.id === 'setVol') { setSound({ volume: Number(t.value) }); sfx('deal'); }
+});
 
-$('openRules').addEventListener('click', () => $('rules').showModal());
-for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
+document.addEventListener('submit', (e) => {
+  if (e.target.id !== 'nameForm') return;
+  e.preventDefault();
+  const name = cleanName($('nameIn').value);
+  if (!name) return;
+  store.set(NAME_KEY, name);
+  if (e.target.dataset.mode === 'create') createTable(name);
+  else startGuest();
+});
 
 window.addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+  const g = S.view?.g;
+  if (!g || S.view.phase !== 'game' || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
   const k = e.key.toLowerCase();
   if (k === 'enter') {
-    if (e.target.closest?.('button.act, button.ghost')) return;
+    if (e.target.closest?.('button.act, button.ghost, input, select')) return;
     e.preventDefault();
-    if (g.phase === 'done') nextHand();
-    else if (g.owes(0)) giveBack();
+    if (g.phase === 'done') { if (playing()) act({ t: 'next' }); } else if (iOwe(g)) giveBack();
     else playCards();
   } else if (k === 'p') pass();
-  else if (k === 'h') hint();
 });
 
 let resizing = null;
 window.addEventListener('resize', () => {
   clearTimeout(resizing);
-  resizing = setTimeout(renderHand, 80);
+  resizing = setTimeout(() => { if (S.view?.phase === 'game') renderHand(S.view); }, 80);
 });
 
-g = load();
-showSound();
-render();
-drive();
+boot();

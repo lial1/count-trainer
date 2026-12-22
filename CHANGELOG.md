@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-22
+- Guandan is now played online with friends instead of against the computer (Lia: no bots, no hints). /guandan opens a "create table" card; friends join with the invite link and a name.
+- Lobby: two teams of two. People are seated in turn as they join, anyone can tap an open seat to switch team, and the host can Randomize teams, remove someone, and Start once all four seats are filled. After a game the host goes back to the lobby with the same teams.
+- Table settings (host, in the lobby): turn timer (off, 15, 30, 60s; when it runs out you pass, or lead your lowest card), play to 6, 10 or ace, tribute on or off, and computer players in empty seats (off by default, for when there are fewer than four people). The timer can also be changed mid game. Settings button: sound, volume, copy invite link, and End game for the host.
+- Hint button and the "nothing beats that" line are gone.
+- Same relay as the home game (net.js: two public MQTT brokers, room key in the invite link). The host's browser runs the table and has to stay open; a refresh on either side picks the game back up. New seal.js: each player's hand and every move travel on a private line between that browser and the host (ECDH key pair per browser), because everyone at the table holds the room key and could otherwise read the other hands. Moves carry a counter so an old one cannot be sent again. Not covered: a player who forges the host's public messages.
+- guandan-table.js holds the lobby and table rules, with tests. ?as=2 on the URL makes a tab a separate player in the same browser (used for testing four seats on one machine).
+
 ## 2026-12-21
 - Added Guandan at /guandan ("Guandan" in the trainer header): the four player Chinese climbing game, you and North against East and West, three computer players. Rules follow guandan.org/intros: two decks with four jokers, 27 cards each, counterclockwise play, the seven regular combinations, bombs (4 to 10 of a kind, straight flush between 5 and 6, four jokers on top), level cards above the ace, heart level card wild, promotion by 3, 2 or 1 levels, tribute with the red joker refusal, counts shown only at 10 cards or fewer, and the game is won by winning a hand at ace with the partner not last.
 - Calls the site leaves open, decided here: a random seat leads the first hand; tribute refusal is automatic; if two losers go unranked (the other team took first and second), the one with fewer cards left counts as third; a full house may use a joker pair; no "fail at ace three times, back to 2" rule.

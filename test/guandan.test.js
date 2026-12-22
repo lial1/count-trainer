@@ -100,7 +100,7 @@ test('the heart level card is wild', () => {
 
 test('every generated move reads back as what it claims to be', () => {
   for (let seed = 1; seed <= 40; seed += 1) {
-    const g = new Guandan(seeded(seed), []);
+    const g = new Guandan(seeded(seed), { humans: [] });
     g.level = 2 + (seed % 13);
     for (const hand of g.hands) {
       for (const m of allMoves(hand, g.level)) {
@@ -116,7 +116,7 @@ test('every generated move reads back as what it claims to be', () => {
 
 test('the deal is 108 cards, 27 each', () => {
   assert.equal(buildDeck().length, 108);
-  const g = new Guandan(seeded(3), []);
+  const g = new Guandan(seeded(3), { humans: [] });
   assert.deepEqual(g.hands.map((h) => h.length), [27, 27, 27, 27]);
   assert.equal(new Set(g.hands.flat().map((c) => c.id)).size, 108);
 });
@@ -135,7 +135,7 @@ function playHand(g) {
 
 test('bots play whole games to the end without breaking a rule', () => {
   for (let seed = 1; seed <= 12; seed += 1) {
-    const g = new Guandan(seeded(seed * 7), []);
+    const g = new Guandan(seeded(seed * 7), { humans: [] });
     let hands = 0;
     while (g.phase !== 'over') {
       playHand(g);
@@ -160,7 +160,7 @@ test('bots play whole games to the end without breaking a rule', () => {
 
 // Starts a new hand after a made-up finishing order, with hands fixed by `stack`.
 function afterOrder(order, stack, humans = []) {
-  const g = new Guandan(seeded(11), humans);
+  const g = new Guandan(seeded(11), { humans });
   g.last = { order, team: team(order[0]), gain: 1 };
   g.levelTeam = team(order[0]);
   const real = g.startTribute.bind(g);
@@ -238,7 +238,7 @@ test('a human winner picks the card to hand back, 10 or lower and never the wild
 });
 
 test('when the winner of a trick is already out, their partner leads', () => {
-  const g = new Guandan(seeded(5), []);
+  const g = new Guandan(seeded(5), { humans: [] });
   g.hands = [cards('9S'), cards('3S 4S'), cards('5S 6S'), cards('7S 8S')];
   g.turn = 0;
   g.play(0, [g.hands[0][0].id]);
@@ -250,7 +250,7 @@ test('when the winner of a trick is already out, their partner leads', () => {
 
 test('promotion: 3 levels for first and second, 2 for first and third, 1 for first and last', () => {
   const finish = (plays) => {
-    const g = new Guandan(seeded(5), []);
+    const g = new Guandan(seeded(5), { humans: [] });
     g.hands = [cards('9S'), cards('10S'), cards('JS'), cards('QS')];
     g.turn = plays[0];
     for (const s of plays) {
@@ -272,7 +272,7 @@ test('promotion: 3 levels for first and second, 2 for first and third, 1 for fir
 
 test('a team at ace wins only by winning a hand at ace with the partner not last', () => {
   const setup = (level) => {
-    const g = new Guandan(seeded(5), []);
+    const g = new Guandan(seeded(5), { humans: [] });
     g.levels = [14, 8];
     g.level = level;
     g.hands = [cards('9S'), cards('10S'), cards('JS'), cards('QS')];

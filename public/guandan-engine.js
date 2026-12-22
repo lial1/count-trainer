@@ -219,6 +219,14 @@ export function allMoves(hand, level) {
   return out;
 }
 
+// How cards can be played right now: every reading on a lead, else the one that beats `current`.
+export function readingsFor(cards, level, current) {
+  const all = classify(cards, level);
+  if (!current) return all;
+  const r = all.find((x) => beats(x, current));
+  return r ? [r] : [];
+}
+
 export function legalMoves(hand, level, current) {
   const moves = allMoves(hand, level);
   return current ? moves.filter((m) => beats(m, current)) : moves;
@@ -245,10 +253,13 @@ export function pickReturn(hand, level) {
 }
 
 export class Guandan {
-  // `humans` are the seats that pick their own card to hand back after tribute.
-  constructor(rng = Math.random, humans = [0]) {
+  // humans: seats that pick their own card to hand back after tribute (the rest do it themselves).
+  // top: the level the game is played up to. tribute: whether losers pay tribute between hands.
+  constructor(rng = Math.random, { humans = [0, 1, 2, 3], top = ACE, tribute = true } = {}) {
     this.rng = rng;
     this.humans = humans;
+    this.top = top;
+    this.tributeOn = tribute;
     this.levels = [2, 2];
     this.level = 2;
     this.levelTeam = null;
@@ -281,6 +292,9 @@ export class Guandan {
     this.result = null;
     if (!this.last) {
       this.turn = Math.floor(this.rng() * 4);
+      this.phase = 'play';
+    } else if (!this.tributeOn) {
+      this.turn = this.last.order[0];
       this.phase = 'play';
     } else this.startTribute();
   }
@@ -359,10 +373,7 @@ export class Guandan {
 
   // How the selected cards would be read right now, playable readings only.
   readings(cards) {
-    const all = classify(cards, this.level);
-    if (!this.trick) return all;
-    const r = all.find((x) => beats(x, this.trick.move));
-    return r ? [r] : [];
+    return readingsFor(cards, this.level, this.trick?.move);
   }
 
   play(seat, ids, type) {
@@ -415,9 +426,9 @@ export class Guandan {
     const place = order.indexOf(partner(banker));
     const gain = place === 1 ? 3 : place === 2 ? 2 : 1;
     const from = this.levels[t];
-    // The game is won by winning a hand played at ace, with the partner not last.
-    const won = from === ACE && this.level === ACE && place !== 3;
-    if (!won) this.levels[t] = Math.min(ACE, from + gain);
+    // The game is won by winning a hand played at the top level, with the partner not last.
+    const won = from === this.top && this.level === this.top && place !== 3;
+    if (!won) this.levels[t] = Math.min(this.top, from + gain);
     this.levelTeam = t;
     this.last = { order, team: t, gain, from, to: this.levels[t], won };
     this.result = this.last;

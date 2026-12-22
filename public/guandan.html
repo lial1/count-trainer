@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Guandan</title>
-  <meta name="description" content="Play Guandan, the four player Chinese climbing card game, against three computer players.">
+  <meta name="description" content="Play Guandan, the four player Chinese climbing card game, online with friends.">
   <meta name="theme-color" content="#0d1412">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='6' y='2' width='20' height='28' rx='3' fill='%23fbf6ea'/><text x='16' y='23' font-size='18' text-anchor='middle' fill='%23a3211b'>%E2%99%A5</text></svg>">
   <link rel="stylesheet" href="styles.css">
@@ -15,12 +15,11 @@
     <h1><a href="./" class="home">True Count</a> <span class="sub">Guandan</span></h1>
     <div class="top-actions">
       <button class="ghost" id="openRules">Rules</button>
-      <button class="ghost" id="soundBtn" aria-pressed="true" aria-label="Sound on">🔊</button>
-      <button class="ghost" id="newGame">New game</button>
+      <button class="ghost" id="openSettings" hidden>Settings</button>
     </div>
   </header>
 
-  <main class="gd">
+  <main class="gd" id="tableView" hidden>
     <div class="gd-bar" id="bar"></div>
     <div class="gd-rail">
       <div class="gd-felt">
@@ -41,9 +40,18 @@
     <div class="gd-hand" id="hand" aria-label="Your hand"></div>
   </main>
 
+  <div class="lobby" id="lobby">
+    <div class="lobby-card" id="lobbyCard"></div>
+  </div>
+
+  <dialog id="setDlg" class="sheet">
+    <div class="sheet-head"><h2>Settings</h2><button class="ghost" data-close>Close</button></div>
+    <div id="setBody"></div>
+  </dialog>
+
   <dialog id="rules" class="sheet wide">
     <div class="sheet-head"><h2>How Guandan works</h2><button class="ghost" data-close>Close</button></div>
-    <p>Four players, two teams. You and North play East and West. Two decks with all four jokers, 27 cards each. Get rid of your cards before the other team does. Play goes counterclockwise: you, East, North, West.</p>
+    <p>Four players, two teams. Your partner sits across from you. Two decks with all four jokers, 27 cards each. Get rid of your cards before the other team does. Play goes counterclockwise, so the player on your right goes after you.</p>
     <h3>A turn</h3>
     <p>The leader plays any combination. Everyone after has to beat it with a higher one of the same kind, drop a bomb, or pass. When everyone else passes, the last player to play leads again. If that player is already out of cards, their partner leads.</p>
     <h3>Combinations</h3>
@@ -60,12 +68,13 @@
     <p>Each team starts at level 2. The level in play is the level of the team that won the last hand. Cards of that rank are level cards: they beat an ace and lose only to jokers, and they have a gold strip. In straights, tubes and plates they sit in their normal spot.</p>
     <p>The heart level card is wild (gold card). It stands in for any card except a joker. On its own it is just a level card.</p>
     <h3>Going up</h3>
-    <p>The team of the first player out goes up: 3 levels if the partner is second, 2 if third, 1 if last. To win the game, win a hand played at ace with your partner not last.</p>
+    <p>The team of the first player out goes up: 3 levels if the partner is second, 2 if third, 1 if last. To win the game, win a hand played at ace (or at the level the host set) with your partner not last.</p>
     <h3>Tribute</h3>
     <p>Before the next hand, last place gives their highest card to first place, who hands back any card 10 or lower, and last place leads. If one team took both first and second, both losers pay, the higher card goes to first place, and whoever paid it leads. Losers holding both red jokers pay nothing and first place leads. The wild card is never paid.</p>
     <p>Players call their count once they are down to 10 cards or fewer.</p>
   </dialog>
 
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
   <script type="module" src="guandan.js"></script>
 </body>
 </html>
