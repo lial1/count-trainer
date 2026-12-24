@@ -356,6 +356,7 @@ function cfgLine(cfg) {
     cfg.timer ? `${cfg.timer}s a turn` : 'No turn timer',
     `Play to ${cfg.top === 14 ? 'ace' : face(cfg.top)}`,
     cfg.tribute ? 'Tribute on' : 'Tribute off',
+    cfg.log ? 'Log on' : 'Log off',
   ].join(' · ');
 }
 
@@ -383,6 +384,7 @@ function renderLobby(v) {
       <div><label for="cfgTop">Play to</label><select class="in" id="cfgTop">${opt(TOPS, v.cfg.top, (x) => (x === 14 ? 'Ace' : face(x)))}</select></div>
     </div>
     <label class="check-row"><input type="checkbox" id="cfgTribute" ${v.cfg.tribute ? 'checked' : ''}> Tribute between hands</label>
+    <label class="check-row"><input type="checkbox" id="cfgLog" ${v.cfg.log ? 'checked' : ''}> Log of every move</label>
     <label class="check-row"><input type="checkbox" id="cfgBots" ${v.cfg.bots ? 'checked' : ''}> Computer players in empty seats</label>`
     : `<p class="lede cfg">${cfgLine(v.cfg)}</p>`;
   $('lobbyCard').innerHTML = `
@@ -444,29 +446,35 @@ function drawSide() {
   document.body.classList.toggle('side-open', open);
   const { chat, log } = S.feed;
   const lastN = chat.length ? chat[chat.length - 1].n : 0;
-  if (open && S.tab === 'chat') S.readN = Math.max(S.readN, lastN);
+  if (open && (S.tab === 'chat' || v.cfg.log === false)) S.readN = Math.max(S.readN, lastN);
   const btn = $('openSide');
   btn.classList.toggle('new', lastN > S.readN);
   btn.setAttribute('aria-pressed', String(open));
   if (!open) { S.sideSig = ''; return; }
+  // The host can turn the log off for the table, which takes the tab away.
+  const logOn = v.cfg.log !== false;
+  const tab = logOn ? S.tab : 'chat';
   const names = watchers(v);
   // The table is re-sent every few seconds. Only redraw when something changed, so the list keeps its place.
-  const sig = JSON.stringify([S.tab, S.feed.rev, chat.length, log.length, names]);
+  const sig = JSON.stringify([tab, logOn, S.feed.rev, chat.length, log.length, names]);
   if (sig === S.sideSig) return;
   const first = !S.sideSig;
   S.sideSig = sig;
-  for (const b of side.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === S.tab));
+  for (const b of side.querySelectorAll('[data-tab]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.tab === tab));
+    if (b.dataset.tab === 'log') b.hidden = !logOn;
+  }
   const watch = $('watchers');
   watch.textContent = '';
   if (v.phase === 'game') {
     if (names.length) watch.append('Watching: ', el('b', '', names.join(', ')));
     else watch.append('Nobody is watching');
   }
-  $('chatForm').hidden = S.tab !== 'chat';
+  $('chatForm').hidden = tab !== 'chat';
   const list = $('sideList');
   const pinned = first || list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   list.textContent = '';
-  if (S.tab === 'chat') {
+  if (tab === 'chat') {
     for (const m of chat) {
       const p = el('p');
       p.title = new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -856,6 +864,7 @@ function openSettings() {
     <div class="field"><label for="setSound">Sound</label><input type="checkbox" id="setSound" ${prefs.on ? 'checked' : ''}></div>
     <div class="field"><label for="setVol">Volume</label><input type="range" id="setVol" min="0" max="1" step="0.05" value="${prefs.volume}"></div>
     ${isHost() && inGame ? `<div class="field"><label for="setTimer">Turn timer</label><select id="setTimer">${opt(TIMERS, v.cfg.timer, (x) => (x ? `${x} seconds` : 'Off'))}</select></div>` : ''}
+    ${isHost() && inGame ? `<div class="field"><label for="setLog">Log of every move</label><input type="checkbox" id="setLog" ${v.cfg.log ? 'checked' : ''}></div>` : ''}
     ${!isHost() && inGame ? `<p class="lede cfg">${cfgLine(v.cfg)}</p>` : ''}
     <div class="row-actions">
       <button class="act" id="copyInvite">Copy invite link</button>
@@ -908,6 +917,7 @@ document.addEventListener('change', (e) => {
   if (t.id === 'cfgTimer' || t.id === 'setTimer') act({ t: 'cfg', cfg: { timer: Number(t.value) } });
   else if (t.id === 'cfgTop') act({ t: 'cfg', cfg: { top: Number(t.value) } });
   else if (t.id === 'cfgTribute') act({ t: 'cfg', cfg: { tribute: t.checked } });
+  else if (t.id === 'cfgLog' || t.id === 'setLog') act({ t: 'cfg', cfg: { log: t.checked } });
   else if (t.id === 'cfgBots') act({ t: 'cfg', cfg: { bots: t.checked } });
   else if (t.id === 'setSound') setSound({ on: t.checked });
   else if (t.id === 'setVol') { setSound({ volume: Number(t.value) }); sfx('deal'); }

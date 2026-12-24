@@ -6,7 +6,7 @@ import { chooseMove } from './guandan-bot.js';
 
 export const TIMERS = [0, 15, 30, 60];
 export const TOPS = [6, 10, 14];
-export const DEFAULT_CFG = { timer: 0, top: 14, tribute: true, bots: false };
+export const DEFAULT_CFG = { timer: 0, top: 14, tribute: true, bots: false, log: true };
 export const MAX_PEOPLE = 16;
 export const CHAT_KEEP = 60;
 export const LOG_KEEP = 140;
@@ -19,6 +19,7 @@ export function cleanCfg(c = {}) {
   cfg.top = TOPS.includes(Number(cfg.top)) ? Number(cfg.top) : 14;
   cfg.tribute = Boolean(cfg.tribute);
   cfg.bots = Boolean(cfg.bots);
+  cfg.log = Boolean(cfg.log);
   return cfg;
 }
 
@@ -61,6 +62,7 @@ export class GuandanTable {
 
   // One line in the log of what happened at the table.
   note(entry) {
+    if (!this.cfg.log) return;
     this.rev += 1;
     this.log.push({ n: this.rev, at: Date.now(), ...entry });
     if (this.log.length > LOG_KEEP) this.log.splice(0, this.log.length - LOG_KEEP);
@@ -139,8 +141,14 @@ export class GuandanTable {
 
   setCfg(part) {
     const next = cleanCfg({ ...this.cfg, ...part });
-    // Only the turn timer can change once cards are out.
-    this.cfg = this.phase === 'lobby' ? next : { ...this.cfg, timer: next.timer };
+    // Only the turn timer and the log can change once cards are out.
+    const was = this.cfg.log;
+    this.cfg = this.phase === 'lobby' ? next : { ...this.cfg, timer: next.timer, log: next.log };
+    if (was !== this.cfg.log) {
+      // Off means no log at all: nothing is written, and what was there is thrown away.
+      this.log = [];
+      this.rev += 1;
+    }
   }
 
   seated() { return this.players.filter((p) => p.seat !== null).length; }

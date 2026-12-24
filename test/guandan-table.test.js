@@ -144,7 +144,7 @@ test('a saved table picks up where it left off', () => {
   step(back);
   assert.equal(back.cfg.timer, 30);
   back.setCfg({ timer: 15, top: 6, bots: true });
-  assert.deepEqual(back.cfg, { timer: 15, top: 14, tribute: true, bots: false }, 'only the timer changes mid game');
+  assert.deepEqual(back.cfg, { timer: 15, top: 14, tribute: true, bots: false, log: true }, 'only the timer and the log change mid game');
 });
 
 test('anyone at the table can chat, and watchers are marked once the game is on', () => {
@@ -204,4 +204,24 @@ test('the log has every move of a hand, in order, and never a card still in a ha
   const back = GuandanTable.restore(old);
   back.say('h', 'still here');
   assert.equal(back.chat.length, 1);
+});
+
+test('the host can turn the log off, which empties it and stops new lines', () => {
+  const t = full();
+  assert.equal(t.cfg.log, true, 'on unless turned off');
+  t.start();
+  step(t);
+  assert.ok(t.log.length > 0);
+  const rev = t.rev;
+  t.setCfg({ log: false });
+  assert.equal(t.log.length, 0);
+  assert.ok(t.rev > rev, 'everyone is sent the empty log');
+  step(t);
+  t.say('a', 'chat still works');
+  assert.equal(t.log.length, 0);
+  assert.equal(t.chat.length, 1);
+  t.setCfg({ log: true });
+  step(t);
+  assert.equal(t.log.length, 1, 'back on mid game, from here on');
+  assert.equal(t.cfg.top, 14);
 });
