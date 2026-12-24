@@ -754,9 +754,17 @@ function sounds(v) {
   const g = v.g;
   g.shown.forEach((shown, s) => {
     const sig = shown && shown !== 'pass' ? `${g.handNo}:${shown.cards.map((c) => c.id).join()}` : '';
-    if (sig && sig !== S.heard[s]) sfx(tier(shown) ? 'reveal' : 'deal');
+    if (sig && sig !== S.heard[s]) {
+      const big = tier(shown);
+      sfx(big ? 'bomb' : 'deal');
+      // Six of a kind and up, and the four jokers, go off twice.
+      if (big >= 12) sfx('bomb', 170);
+      // Not on the first draw, so a refresh does not replay a bomb that is already on the table.
+      if (big && S.live) bang(s, shown);
+    }
     S.heard[s] = sig;
   });
+  S.live = true;
   const mine = myTurn(g) || iOwe(g);
   if (mine && !S.wasMyTurn) sfx('turn');
   S.wasMyTurn = mine;
@@ -764,6 +772,23 @@ function sounds(v) {
     S.heardResult = g.handNo;
     if (playing()) sfx(g.result.order[0] % 2 === me() % 2 ? 'win' : 'lose');
   }
+}
+
+// A bomb lands: the cards slam down with a burst behind them, its name pops up, and the felt shakes.
+function bang(seat, shown) {
+  const zone = $(`play${rel(seat)}`);
+  const felt = zone.closest('.gd-felt');
+  zone.dataset.bang = shown.type === 'jokers' ? 'Joker bomb' : shown.type === 'sf' ? 'Straight flush' : `Bomb ×${shown.cards.length}`;
+  for (const [node, cls] of [[zone, 'bang'], [felt, 'shake']]) {
+    node.classList.remove(cls);
+    void node.offsetWidth; // restarts the animation if one is still running
+    node.classList.add(cls);
+  }
+  clearTimeout(S.bangTimer);
+  S.bangTimer = setTimeout(() => {
+    felt.classList.remove('shake');
+    for (const z of felt.querySelectorAll('.gd-play.bang')) z.classList.remove('bang');
+  }, 1300);
 }
 
 function renderGame(v) {

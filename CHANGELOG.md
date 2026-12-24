@@ -7,6 +7,7 @@
 - Log: every play with its cards, passes, who went out in which place, the hand result, tribute and give back, and who joined, grouped by hand with a line before each new lead. The last 140 lines are kept.
 - Chat and log are saved with the table in the host's browser and go out on their own retained message ("feed"), only when they change, so the table re-send every 8 seconds stays small. They use the room key, so everyone with the invite link can read them.
 - Typing in a text box no longer triggers the P (pass) shortcut.
+- Bombs (Lia did not like the chime): the sound is now an explosion, a low thump that drops, a crack and a rumble (sound.js `bomb`, synthesized); six of a kind and up and the four jokers go off twice. The cards slam down with a burst behind them, the felt shakes, and the name pops up over the cards ("Bomb ×4", "Straight flush", "Joker bomb"). No shake with reduced motion on.
 - After this deploy the host has to refresh first, then everyone else: a guest on the new page talking to a host on the old one gets "Only the host can do that".
 
 ## 2026-12-22

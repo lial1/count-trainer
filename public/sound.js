@@ -94,6 +94,35 @@ function sweep(t, from, to, dur, gain) {
   o.stop(t + dur + 0.08);
 }
 
+// An explosion: a low thump that drops in pitch, a sharp crack on top, and a rumble that trails off.
+function boom(t) {
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(160, t);
+  o.frequency.exponentialRampToValueAtTime(36, t + 0.45);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.95, t + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+  o.connect(g).connect(master);
+  o.start(t);
+  o.stop(t + 0.65);
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.loop = true;
+  const f = ctx.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.setValueAtTime(2400, t);
+  f.frequency.exponentialRampToValueAtTime(140, t + 0.8);
+  const n = ctx.createGain();
+  n.gain.setValueAtTime(0.7, t);
+  n.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
+  src.connect(f).connect(n).connect(master);
+  src.start(t, Math.random() * 0.3);
+  src.stop(t + 1);
+  noise(t, 0.07, 3200, 0.6, 0.6);
+}
+
 const SOUNDS = {
   // A card sliding off the shoe.
   deal(t) { noise(t, 0.09, 2600, 0.8, 0.5); },
@@ -108,6 +137,7 @@ const SOUNDS = {
   blackjack(t) { tone(t, 660, 0.15, 0.12); tone(t + 0.09, 880, 0.15, 0.12); tone(t + 0.18, 1320, 0.3, 0.1); },
   lose(t) { tone(t, 220, 0.25, 0.12, 'triangle'); tone(t + 0.12, 165, 0.3, 0.1, 'triangle'); },
   push(t) { tone(t, 520, 0.12, 0.08); },
+  bomb: boom,
   turn(t) { tone(t, 990, 0.12, 0.08); tone(t + 0.12, 1320, 0.16, 0.07); },
 };
 
