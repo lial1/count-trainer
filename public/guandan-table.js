@@ -6,7 +6,12 @@ import { chooseMove } from './guandan-bot.js';
 
 export const TIMERS = [0, 15, 30, 60];
 export const TOPS = [6, 10, 14];
-export const DEFAULT_CFG = { timer: 0, top: 14, tribute: true, bots: false, log: true };
+// Time bank: minutes each player gets for a whole hand. Once it is used up, every move gets GRACE seconds.
+export const BANKS = [0, 2, 3, 5, 10];
+export const GRACE = 10;
+// With a time bank on, handing a tribute card back gets this many seconds and costs no bank.
+export const RETURN_SECS = 30;
+export const DEFAULT_CFG = { timer: 0, top: 14, tribute: true, bots: false, log: true, bank: 0 };
 export const MAX_PEOPLE = 16;
 export const CHAT_KEEP = 60;
 export const LOG_KEEP = 140;
@@ -16,6 +21,7 @@ const BOT_NAMES = ['Computer 1', 'Computer 2', 'Computer 3', 'Computer 4'];
 export function cleanCfg(c = {}) {
   const cfg = { ...DEFAULT_CFG, ...c };
   cfg.timer = TIMERS.includes(Number(cfg.timer)) ? Number(cfg.timer) : 0;
+  cfg.bank = BANKS.includes(Number(cfg.bank)) ? Number(cfg.bank) : 0;
   cfg.top = TOPS.includes(Number(cfg.top)) ? Number(cfg.top) : 14;
   cfg.tribute = Boolean(cfg.tribute);
   cfg.bots = Boolean(cfg.bots);
@@ -160,7 +166,23 @@ export class GuandanTable {
     const humans = [0, 1, 2, 3].filter((s) => this.at(s));
     this.game = new Guandan(this.rng, { humans, top: this.cfg.top, tribute: this.cfg.tribute });
     this.phase = 'game';
+    this.fillBanks();
     this.noteDeal();
+  }
+
+  // Everyone gets a full time bank at the start of each hand.
+  fillBanks() {
+    this.banks = this.cfg.bank ? [0, 1, 2, 3].map(() => this.cfg.bank * 60000) : null;
+  }
+
+  // Takes thinking time off a seat's bank.
+  charge(seat, ms) {
+    if (this.banks && ms > 0) this.banks[seat] = Math.max(0, this.banks[seat] - ms);
+  }
+
+  // How long a seat may take over one move: what is left in the bank, plus the grace seconds.
+  allowance(seat) {
+    return (this.banks?.[seat] ?? 0) + GRACE * 1000;
   }
 
   noteDeal() {
@@ -188,6 +210,7 @@ export class GuandanTable {
       if (!g.active(seat)) this.note({ k: 'out', name: this.nameAt(seat), place: g.finished.indexOf(seat) });
       const r = g.result;
       if (r) this.note({ k: 'result', names: r.order.map((s) => this.nameAt(s)), pair: [r.order[0], (r.order[0] + 2) % 4].map((s) => this.nameAt(s)), from: r.from, to: r.to, won: r.won });
+      if (r) for (const s of [0, 1, 2, 3]) if (g.hands[s].length) this.note({ k: 'left', name: this.nameAt(s), cards: g.hands[s].map(code).join(' ') });
     } else if (msg.t === 'pass') {
       g.pass(seat);
       this.note({ k: 'pass', name: this.nameAt(seat) });
@@ -212,7 +235,7 @@ export class GuandanTable {
       this.move(seat, { t: 'play', ids, type: typeof msg.type === 'string' ? msg.type : undefined });
     } else if (msg.t === 'pass') this.move(seat, { t: 'pass' });
     else if (msg.t === 'give') this.move(seat, { t: 'give', id: Number(msg.id) });
-    else if (msg.t === 'next') { if (g.phase === 'done') { g.deal(); this.noteDeal(); } }
+    else if (msg.t === 'next') { if (g.phase === 'done') { g.deal(); this.fillBanks(); this.noteDeal(); } }
     else throw new Error('Unknown move');
   }
 
@@ -252,7 +275,7 @@ export class GuandanTable {
     const g = this.game;
     if (!g) return '';
     const left = g.hands.reduce((n, h) => n + h.length, 0);
-    return [g.handNo, g.phase, this.waitingOn().join(), g.passes, left, this.cfg.timer].join(':');
+    return [g.handNo, g.phase, this.waitingOn().join(), g.passes, left, this.cfg.timer, this.cfg.bank].join(':');
   }
 
   // What everyone at the table may see. Hands are never in here, only counts once they are 10 or lower.
@@ -286,6 +309,9 @@ export class GuandanTable {
         tribute: g.tribute,
         owes: g.phase === 'return' ? this.waitingOn() : [],
         result: g.result,
+        banks: this.cfg.bank ? this.banks : null,
+        // Once the hand is over, the cards people were left holding are shown to everyone.
+        left: g.phase === 'done' || g.phase === 'over' ? g.hands : null,
       },
     };
   }

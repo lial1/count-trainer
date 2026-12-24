@@ -164,3 +164,11 @@ select.in { appearance: auto; }
   75% { opacity: 1; transform: translate(-50%, -26px) scale(1); }
   100% { opacity: 0; transform: translate(-50%, -38px) scale(1); }
 }
+
+/* time bank clocks, and the hands shown at the end */
+.gd-clock { padding: 1px 7px; border-radius: 8px; background: rgba(0,0,0,.4); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.gd-clock.run { background: var(--brass); color: #2a1c08; }
+.gd-clock.low { color: var(--bad); }
+.gd-clock.run.low { background: var(--bad); color: #2a0d08; }
+.gd-notice .gd-left { margin-top: 8px; font-size: 14px; line-height: 1.9; text-align: left; }
+.gd-notice .gd-left b { color: var(--brass); font-weight: 600; }

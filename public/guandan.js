@@ -3,7 +3,7 @@
 // on a private line only that player can read (seal.js).
 
 import { readingsFor, returnable, isWild, power, tier, BJ, RJ } from './guandan-engine.js';
-import { GuandanTable, cleanName, cleanText, TIMERS, TOPS } from './guandan-table.js';
+import { GuandanTable, cleanName, cleanText, TIMERS, TOPS, BANKS, GRACE, RETURN_SECS } from './guandan-table.js';
 import { openRoom, newKey, validKey } from './net.js';
 import { makeIdentity, tagOf, sharedKey, seal, unseal } from './seal.js';
 import { play as sfx, soundPrefs, setSound } from './sound.js';
@@ -153,13 +153,23 @@ function arm() {
   clearTimeout(S.turnTimer);
   clearTimeout(S.botTimer);
   S.deadline = 0;
+  // Whoever was thinking pays for it out of their time bank.
+  if (S.thinking) t.charge(S.thinking.seat, Date.now() - S.thinking.at);
+  S.thinking = null;
   const people = t.waitingOn().filter((s) => !t.isBot(s));
-  if (t.cfg.timer && people.length) {
-    S.deadline = Date.now() + t.cfg.timer * 1000;
+  let ms = 0;
+  if (people.length && t.cfg.bank) {
+    if (t.game.phase === 'play') {
+      ms = t.allowance(people[0]);
+      S.thinking = { seat: people[0], at: Date.now() };
+    } else ms = RETURN_SECS * 1000;
+  } else if (people.length && t.cfg.timer) ms = t.cfg.timer * 1000;
+  if (ms) {
+    S.deadline = Date.now() + ms;
     S.turnTimer = setTimeout(() => {
       for (const s of people) { try { t.timeout(s); } catch { /* they moved first */ } }
       publish();
-    }, t.cfg.timer * 1000);
+    }, ms);
   }
   if (t.game?.phase === 'play' && t.isBot(t.game.turn)) {
     S.botTimer = setTimeout(() => {
@@ -353,7 +363,7 @@ function draw() {
 
 function cfgLine(cfg) {
   return [
-    cfg.timer ? `${cfg.timer}s a turn` : 'No turn timer',
+    cfg.bank ? `${cfg.bank} min each a hand, then ${GRACE}s a move` : cfg.timer ? `${cfg.timer}s a turn` : 'No turn timer',
     `Play to ${cfg.top === 14 ? 'ace' : face(cfg.top)}`,
     cfg.tribute ? 'Tribute on' : 'Tribute off',
     cfg.log ? 'Log on' : 'Log off',
@@ -380,7 +390,8 @@ function renderLobby(v) {
   const opt = (vals, cur, fmt) => vals.map((x) => `<option value="${x}" ${x === cur ? 'selected' : ''}>${fmt(x)}</option>`).join('');
   const settings = host ? `
     <div class="grid2">
-      <div><label for="cfgTimer">Turn timer</label><select class="in" id="cfgTimer">${opt(TIMERS, v.cfg.timer, (x) => (x ? `${x} seconds` : 'Off'))}</select></div>
+      <div><label for="cfgTimer">Turn timer</label><select class="in" id="cfgTimer" ${v.cfg.bank ? 'disabled' : ''}>${opt(TIMERS, v.cfg.timer, (x) => (x ? `${x} seconds` : 'Off'))}</select></div>
+      <div><label for="cfgBank">Time bank</label><select class="in" id="cfgBank">${opt(BANKS, v.cfg.bank, (x) => (x ? `${x} min a hand` : 'Off'))}</select></div>
       <div><label for="cfgTop">Play to</label><select class="in" id="cfgTop">${opt(TOPS, v.cfg.top, (x) => (x === 14 ? 'Ace' : face(x)))}</select></div>
     </div>
     <label class="check-row"><input type="checkbox" id="cfgTribute" ${v.cfg.tribute ? 'checked' : ''}> Tribute between hands</label>
@@ -427,6 +438,9 @@ function logLine(e, level) {
   else if (e.k === 'play') {
     if (e.lead) p.className = 'lead';
     p.append(who(e.name), ' ', el('small', '', TYPE[e.type] || ''));
+    for (const code of String(e.cards).split(' ')) p.append(logCard(code, level));
+  } else if (e.k === 'left') {
+    p.append(who(e.name), ' ', el('small', '', 'was left with'));
     for (const code of String(e.cards).split(' ')) p.append(logCard(code, level));
   } else if (e.k === 'pass') { p.className = 'dim'; p.append(`${e.name} passed`); }
   else if (e.k === 'out') { p.className = 'note'; p.append(`${e.name} is out ${PLACES[e.place]}`); }
@@ -540,6 +554,32 @@ function secondsLeft(v) {
   return Math.max(0, Math.ceil((v.deadline - hostNow) / 1000));
 }
 
+// What is left of a seat's time bank, in ms. Below zero means the bank is gone and the grace seconds are running.
+function bankLeft(v, seat) {
+  const g = v.g;
+  if (!g.banks) return null;
+  if (!v.deadline || g.phase !== 'play' || g.turn !== seat) return g.banks[seat];
+  const hostNow = isHost() ? Date.now() : S.hostAt + (Date.now() - S.recvAt);
+  return v.deadline - hostNow - GRACE * 1000;
+}
+
+function clockText(ms) {
+  if (ms < 0) return `${Math.max(0, Math.ceil(ms / 1000 + GRACE))}s`;
+  const secs = Math.ceil(ms / 1000);
+  return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+}
+
+// The clocks next to the other players. Runs twice a second while a time bank is on.
+function tickClocks(v) {
+  for (const node of document.querySelectorAll('[data-clock]')) {
+    const seat = Number(node.dataset.clock);
+    const ms = bankLeft(v, seat);
+    node.textContent = clockText(ms);
+    node.classList.toggle('low', ms <= 0);
+    node.classList.toggle('run', v.g.phase === 'play' && v.g.turn === seat);
+  }
+}
+
 function renderBar(v) {
   const g = v.g;
   const bar = $('bar');
@@ -573,6 +613,11 @@ function renderSeats(v) {
     if (playing() && r === 2) name.append(el('small', '', 'partner'));
     seat.append(name);
     const place = g.finished.indexOf(s);
+    if (g.banks && p && !p.bot && place < 0 && g.phase !== 'done' && g.phase !== 'over') {
+      const clock = el('div', 'gd-clock');
+      clock.dataset.clock = s;
+      seat.append(clock);
+    }
     if (place >= 0) seat.append(el('div', 'gd-place', PLACES[place]));
     else {
       // Counts are only called at 10 cards or fewer.
@@ -628,6 +673,14 @@ function renderNotice(v) {
     if (g.phase === 'done') {
       box.append(el('p', '', r.to > r.from ? `Up ${r.to - r.from}, to level ${face(r.to)}.` : `Still at ${face(r.to)}. The partner has to finish better than last.`));
     }
+    // The cards people were still holding.
+    (g.left || []).forEach((cards, s) => {
+      if (!cards.length) return;
+      const p = el('p', 'gd-left');
+      p.append(el('b', '', `${nameOf(v, s)} had`));
+      for (const c of cards) p.append(logCard(`${c.rank}${c.suit}`, g.level));
+      box.append(p);
+    });
     return;
   }
   if (opening(g)) {
@@ -697,7 +750,8 @@ function statusText(v) {
   const net = netNote();
   if (net) return net;
   const left = secondsLeft(v);
-  const clock = left === null ? '' : ` · ${left}s`;
+  const banked = g.banks && g.phase === 'play' && left !== null;
+  const clock = left === null ? '' : ` · ${banked ? clockText(bankLeft(v, g.turn)) : `${left}s`}`;
   if (g.phase === 'over' || g.phase === 'done') return '';
   if (g.phase === 'return') {
     if (iOwe(g)) {
@@ -802,6 +856,7 @@ function bang(seat, shown) {
 function renderGame(v) {
   renderBar(v);
   renderSeats(v);
+  tickClocks(v);
   renderPlays(v);
   renderNotice(v);
   renderHand(v);
@@ -811,7 +866,7 @@ function renderGame(v) {
 }
 
 setInterval(() => {
-  if (S.view?.phase === 'game' && S.view.deadline) renderStatus(S.view);
+  if (S.view?.phase === 'game' && S.view.deadline) { renderStatus(S.view); tickClocks(S.view); }
 }, 500);
 
 /* ---------- moves ---------- */
@@ -863,7 +918,7 @@ function openSettings() {
   $('setBody').innerHTML = `
     <div class="field"><label for="setSound">Sound</label><input type="checkbox" id="setSound" ${prefs.on ? 'checked' : ''}></div>
     <div class="field"><label for="setVol">Volume</label><input type="range" id="setVol" min="0" max="1" step="0.05" value="${prefs.volume}"></div>
-    ${isHost() && inGame ? `<div class="field"><label for="setTimer">Turn timer</label><select id="setTimer">${opt(TIMERS, v.cfg.timer, (x) => (x ? `${x} seconds` : 'Off'))}</select></div>` : ''}
+    ${isHost() && inGame && !v.cfg.bank ? `<div class="field"><label for="setTimer">Turn timer</label><select id="setTimer">${opt(TIMERS, v.cfg.timer, (x) => (x ? `${x} seconds` : 'Off'))}</select></div>` : ''}
     ${isHost() && inGame ? `<div class="field"><label for="setLog">Log of every move</label><input type="checkbox" id="setLog" ${v.cfg.log ? 'checked' : ''}></div>` : ''}
     ${!isHost() && inGame ? `<p class="lede cfg">${cfgLine(v.cfg)}</p>` : ''}
     <div class="row-actions">
@@ -915,6 +970,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.id === 'cfgTimer' || t.id === 'setTimer') act({ t: 'cfg', cfg: { timer: Number(t.value) } });
+  else if (t.id === 'cfgBank') act({ t: 'cfg', cfg: { bank: Number(t.value) } });
   else if (t.id === 'cfgTop') act({ t: 'cfg', cfg: { top: Number(t.value) } });
   else if (t.id === 'cfgTribute') act({ t: 'cfg', cfg: { tribute: t.checked } });
   else if (t.id === 'cfgLog' || t.id === 'setLog') act({ t: 'cfg', cfg: { log: t.checked } });

@@ -144,7 +144,7 @@ test('a saved table picks up where it left off', () => {
   step(back);
   assert.equal(back.cfg.timer, 30);
   back.setCfg({ timer: 15, top: 6, bots: true });
-  assert.deepEqual(back.cfg, { timer: 15, top: 14, tribute: true, bots: false, log: true }, 'only the timer and the log change mid game');
+  assert.deepEqual(back.cfg, { timer: 15, top: 14, tribute: true, bots: false, log: true, bank: 0 }, 'only the timer and the log change mid game');
 });
 
 test('anyone at the table can chat, and watchers are marked once the game is on', () => {
@@ -183,9 +183,8 @@ test('the log has every move of a hand, in order, and never a card still in a ha
   while (t.game.phase === 'play' && guard++ < 2000) step(t);
   assert.equal(t.game.phase, 'done');
   const kinds = t.log.map((x) => x.k);
-  assert.equal(kinds.at(-1), 'result');
   assert.ok(kinds.includes('pass') && kinds.includes('out'));
-  const r = t.log.at(-1);
+  const r = t.log.findLast((x) => x.k === 'result');
   assert.equal(r.names.length, 4);
   assert.equal(r.pair[0], r.names[0]);
   // Every card code in the log is a card that has left a hand, or was paid as tribute.
@@ -224,4 +223,47 @@ test('the host can turn the log off, which empties it and stops new lines', () =
   step(t);
   assert.equal(t.log.length, 1, 'back on mid game, from here on');
   assert.equal(t.cfg.top, 14);
+});
+
+test('time bank: a full bank each hand, charged as people think, then only the grace seconds', () => {
+  const t = full({ bank: 5 });
+  assert.equal(t.cfg.bank, 5);
+  assert.equal(new GuandanTable('h', 'Lia', { bank: 7 }).cfg.bank, 0, 'only the listed lengths');
+  t.start();
+  assert.deepEqual(t.banks, [300000, 300000, 300000, 300000]);
+  assert.deepEqual(t.view().g.banks, t.banks);
+  assert.equal(t.allowance(1), 310000);
+  t.charge(1, 250000);
+  assert.equal(t.allowance(1), 60000);
+  t.charge(1, 999999);
+  assert.equal(t.banks[1], 0);
+  assert.equal(t.allowance(1), 10000, 'ten seconds a move once the bank is gone');
+  const token = t.turnToken();
+  t.setCfg({ bank: 0 });
+  assert.equal(t.cfg.bank, 5, 'not changed mid game');
+  assert.equal(t.turnToken(), token);
+  let guard = 0;
+  while (t.game.phase === 'play' && guard++ < 2000) step(t);
+  t.act('h', { t: 'next' });
+  assert.deepEqual(t.banks, [300000, 300000, 300000, 300000], 'refilled for the next hand');
+  const off = full();
+  off.start();
+  assert.equal(off.view().g.banks, null);
+  off.charge(0, 1000);
+  assert.equal(off.allowance(0), 10000);
+});
+
+test('hands stay hidden during play and are shown to everyone once the hand is over', () => {
+  const t = full();
+  t.start();
+  assert.equal(t.view().g.left, null);
+  let guard = 0;
+  while (t.game.phase === 'play' && guard++ < 2000) step(t);
+  const left = t.view().g.left;
+  assert.equal(left.length, 4);
+  assert.equal(left.flat().length, t.game.hands.flat().length);
+  assert.ok(left.flat().length > 0);
+  const lines = t.log.filter((e) => e.k === 'left');
+  assert.equal(lines.length, left.filter((h) => h.length).length);
+  assert.equal(t.log.at(-1).k, 'left', 'after the result line');
 });
