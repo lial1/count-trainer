@@ -1,6 +1,8 @@
 # Changelog
 
 ## 2026-12-24
+- Guandan: a guest's move (play, pass, give back, next hand) now carries an id and is re-sent every 1.5s until the host answers it; the host answers a repeat without applying it twice. Status line shows "Sending your move…" while it waits. Before this a move lost on the relay just vanished (Austin, 12/24: plays ignored for 3 minutes).
+- Guandan: host turn timer, computer players, heartbeat and guest pings run on worker timers (`later`, `cancel`, `every` in guandan.js), so a hidden host tab no longer slows them to one a minute.
 - Guandan has a Chat button in the header (Lia and Will, mid game): a panel with Chat and Log tabs. It sits on the right on a wide screen and comes up from the bottom on a phone, and the button shows a dot when a message lands while it is closed.
 - Chat: anyone at the table can talk, seated or watching, in the lobby too. The last 60 messages are kept.
 - Watching: someone who opens the invite link after the game has started watches it. Their names show in a "Watching" chip above the table and at the top of the panel, only while their page is open. They never get a hand. The table now holds 16 people (was 8).

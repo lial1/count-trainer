@@ -45,9 +45,9 @@ const S = {
   role: null, code: '', key: '', id: null, room: null, net: 'connecting',
   view: null, seat: null, hand: [],
   // host
-  table: null, seen: new Map(), links: new Map(), peers: new Map(), token: null, deadline: 0, turnTimer: 0, botTimer: 0,
+  table: null, seen: new Map(), links: new Map(), peers: new Map(), acks: new Map(), token: null, deadline: 0, turnTimer: 0, botTimer: 0,
   // guest
-  hostPub: '', hostSecret: null, stateAt: 0, youAt: 0, lastState: 0, hostAt: 0, recvAt: 0, n: 0,
+  hostPub: '', hostSecret: null, stateAt: 0, youAt: 0, lastState: 0, hostAt: 0, recvAt: 0, n: 0, pending: null,
   queue: Promise.resolve(),
   selected: new Set(), flash: '', flashTimer: 0, lobbySig: '', endArm: false,
   heard: ['', '', '', ''], wasMyTurn: false, heardResult: 0,
@@ -55,6 +55,39 @@ const S = {
   feed: { chat: [], log: [], rev: 0 }, feedAt: 0, feedRev: -1, beats: 0,
   tab: store.get('gd-tab') === 'log' ? 'log' : 'chat', sideOpen: store.get('gd-side') ?? window.innerWidth >= 900, readN: 0, sideSig: '',
 };
+
+/* ---------- timers ---------- */
+
+// Browsers slow a hidden tab's timers to as little as one a minute, which would stall the turn
+// timer, the computer players and the host's heartbeat. A worker's timers keep their pace.
+const jobs = new Map();
+let jobN = 0;
+let clock = null;
+try {
+  const src = 'const t=new Map();onmessage=(e)=>{const[id,ms]=e.data;if(ms<0){clearTimeout(t.get(id));t.delete(id);}else t.set(id,setTimeout(()=>{t.delete(id);postMessage(id);},ms));};';
+  clock = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  clock.onmessage = (e) => { const fn = jobs.get(e.data); jobs.delete(e.data); fn?.(); };
+  clock.onerror = () => { clock = null; for (const [id, fn] of jobs) { jobs.delete(id); setTimeout(fn, 1000); } };
+} catch { clock = null; }
+
+function later(fn, ms) {
+  if (!clock) return setTimeout(fn, ms);
+  jobN += 1;
+  jobs.set(jobN, fn);
+  clock.postMessage([jobN, ms]);
+  return jobN;
+}
+
+function cancel(id) {
+  if (!id) return;
+  if (jobs.delete(id)) clock?.postMessage([id, -1]);
+  else clearTimeout(id);
+}
+
+function every(fn, ms) {
+  const tick = () => { later(tick, ms); fn(); };
+  later(tick, ms);
+}
 
 /* ---------- start ---------- */
 
@@ -137,7 +170,7 @@ async function startHost(code, key, table) {
   });
   // Re-send the table now and then, so players can tell the host is still here.
   // The chat and log only go out when they change, plus now and then in case a broker missed them.
-  setInterval(() => {
+  every(() => {
     S.beats += 1;
     if (S.beats % 5 === 0) S.feedRev = -1;
     publish(false, false);
@@ -150,8 +183,8 @@ function arm() {
   const token = t.turnToken();
   if (token === S.token) return;
   S.token = token;
-  clearTimeout(S.turnTimer);
-  clearTimeout(S.botTimer);
+  cancel(S.turnTimer);
+  cancel(S.botTimer);
   S.deadline = 0;
   // Whoever was thinking pays for it out of their time bank.
   if (S.thinking) t.charge(S.thinking.seat, Date.now() - S.thinking.at);
@@ -166,13 +199,13 @@ function arm() {
   } else if (people.length && t.cfg.timer) ms = t.cfg.timer * 1000;
   if (ms) {
     S.deadline = Date.now() + ms;
-    S.turnTimer = setTimeout(() => {
+    S.turnTimer = later(() => {
       for (const s of people) { try { t.timeout(s); } catch { /* they moved first */ } }
       publish();
     }, ms);
   }
   if (t.game?.phase === 'play' && t.isBot(t.game.turn)) {
-    S.botTimer = setTimeout(() => {
+    S.botTimer = later(() => {
       try { t.botStep(); } catch { /* table changed */ }
       publish();
     }, t.game.trick ? 900 : 1400);
@@ -195,7 +228,7 @@ function publish(save = true, priv = true) {
     S.feedRev = S.feed.rev;
     S.room.publish('feed', { t: 'feed', ...S.feed, at: now }, true);
   }
-  if (priv) for (const p of t.players) if (p.pid !== pid) tell(p.pid, { t: 'you', seat: p.seat, hand: t.handOf(p.pid), at: now });
+  if (priv) for (const p of t.players) if (p.pid !== pid) tellHand(p, now);
   draw();
 }
 
@@ -203,6 +236,11 @@ async function tell(who, data) {
   const link = S.peers.get(who);
   if (!link || !S.room) return;
   S.room.publish(`to/${link.tag}`, await seal(link.key, data));
+}
+
+// A player's own seat and cards, plus the last move of theirs that went through.
+function tellHand(p, now = Date.now()) {
+  tell(p.pid, { t: 'you', seat: p.seat, hand: S.table.handOf(p.pid), ack: S.acks.get(p.pid) || '', at: now });
 }
 
 async function onHostMsg(m) {
@@ -228,11 +266,19 @@ async function onHostMsg(m) {
     if (fresh || away) publish(false);
     return;
   }
+  // A move is sent again until we answer it, so one that already went through is only answered again.
+  const id = typeof msg.id === 'string' ? msg.id.slice(0, 24) : '';
+  if (id && S.acks.get(who) === id) {
+    const p = S.table.player(who);
+    if (p) tellHand(p);
+    return;
+  }
   try { apply(who, msg); } catch (e) {
-    tell(who, { t: 'err', text: e.message });
+    tell(who, { t: 'err', text: e.message, id });
     if (fresh) publish(false);
     return;
   }
+  if (id) S.acks.set(who, id);
   publish();
 }
 
@@ -266,7 +312,7 @@ async function startGuest() {
     },
     onMessage: (topic, m) => { S.queue = S.queue.then(() => onGuestMsg(topic, m)).catch(() => {}); },
   });
-  setInterval(() => {
+  every(() => {
     if (!S.room?.online) return;
     send({ t: 'ping' }, true);
     const away = !S.lastState || Date.now() - S.lastState > AWAY_MS;
@@ -303,12 +349,38 @@ async function onGuestMsg(topic, m) {
   let msg;
   try { msg = await unseal(S.hostSecret, m); } catch { return; }
   if (msg.t === 'you') {
+    if (S.pending && msg.ack === S.pending.msg.id) settle();
     if (msg.at < S.youAt) return;
     S.youAt = msg.at;
     S.seat = msg.seat;
     S.hand = Array.isArray(msg.hand) ? msg.hand : [];
     draw();
-  } else if (msg.t === 'err') flash(msg.text);
+  } else if (msg.t === 'err') {
+    if (S.pending && msg.id === S.pending.msg.id) settle();
+    flash(msg.text);
+  }
+}
+
+// The host answered the move we were sending.
+function settle() {
+  S.pending = null;
+  draw();
+}
+
+// A guest's move is sent again every second or two until the host answers it, so one lost on
+// the way (or sent while the host was cut off) still lands, and the player can see it is on its way.
+const MOVES = ['play', 'pass', 'give', 'next'];
+every(() => {
+  if (!S.pending) return;
+  send(S.pending.msg, true);
+  if (S.view?.phase === 'game') renderStatus(S.view);
+}, 1500);
+
+function sendingNote() {
+  if (!S.pending) return '';
+  const secs = (Date.now() - S.pending.at) / 1000;
+  if (secs < 1) return '';
+  return secs < 8 ? 'Sending your move…' : 'Still sending your move. The host is not answering, it will go through when they are back';
 }
 
 function hello() {
@@ -330,6 +402,9 @@ function act(msg) {
   if (S.role === 'host') {
     try { apply(pid, msg); } catch (e) { flash(e.message); return; }
     publish();
+  } else if (MOVES.includes(msg.t)) {
+    S.pending = { msg: { ...msg, id: crypto.randomUUID().slice(0, 12) }, at: Date.now() };
+    send(S.pending.msg);
   } else send(msg);
 }
 
@@ -747,6 +822,8 @@ const picked = () => S.hand.filter((c) => S.selected.has(c.id));
 function statusText(v) {
   const g = v.g;
   if (S.flash) return S.flash;
+  const sending = sendingNote();
+  if (sending) return sending;
   const net = netNote();
   if (net) return net;
   const left = secondsLeft(v);
@@ -906,7 +983,7 @@ function tapCard(id) {
 
 function playCards(type) {
   const g = S.view?.g;
-  if (!g || !myTurn(g)) return;
+  if (!g || !myTurn(g) || S.pending) return;
   const cards = picked();
   if (!cards.length) return;
   if (!readingsFor(cards, g.level, g.move).length) {
@@ -919,7 +996,7 @@ function playCards(type) {
 
 function pass() {
   const g = S.view?.g;
-  if (!g || !myTurn(g) || g.by === null) return;
+  if (!g || !myTurn(g) || g.by === null || S.pending) return;
   act({ t: 'pass' });
   S.selected = new Set();
 }
@@ -933,7 +1010,7 @@ function togglePrepass() {
 
 function giveBack() {
   const g = S.view?.g;
-  if (!g || !iOwe(g) || S.selected.size !== 1) return;
+  if (!g || !iOwe(g) || S.selected.size !== 1 || S.pending) return;
   act({ t: 'give', id: [...S.selected][0] });
   S.selected = new Set();
 }
