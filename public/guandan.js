@@ -799,7 +799,15 @@ function renderControls(v) {
     if (iOwe(g)) box.append(button('Give', 'giveBack', { primary: true, disabled: S.selected.size !== 1, key: 'Enter' }));
     return;
   }
-  if (!myTurn(g)) return;
+  if (!myTurn(g)) {
+    // Not up yet: the pass can be set ahead, and goes the moment the turn comes round.
+    if (canPrepass(g)) {
+      const b = button('Pass on my turn', 'prepass', { key: 'P' });
+      b.setAttribute('aria-pressed', String(Boolean(S.prepass)));
+      box.append(b);
+    }
+    return;
+  }
   const cards = picked();
   const options = cards.length ? readingsFor(cards, g.level, g.move) : [];
   box.append(button('Pass', 'pass', { disabled: g.by === null, key: 'P' }));
@@ -853,7 +861,22 @@ function bang(seat, shown) {
   }, 1300);
 }
 
+// A pass can be set ahead while cards are on the table and this player is still in the hand.
+const canPrepass = (g) => playing() && g.phase === 'play' && g.by !== null && g.turn !== me() && !g.finished.includes(me());
+
+// Sends the pass that was set ahead, or drops it when the trick ended before the turn came.
+function prepass(v) {
+  const g = v.g;
+  if (!S.prepass) return;
+  if (myTurn(g) && g.by !== null) {
+    S.prepass = false;
+    // After this draw is done: for the host a move redraws the table right away.
+    setTimeout(pass, 0);
+  } else if (!canPrepass(g)) S.prepass = false;
+}
+
 function renderGame(v) {
+  prepass(v);
   renderBar(v);
   renderSeats(v);
   tickClocks(v);
@@ -901,6 +924,13 @@ function pass() {
   S.selected = new Set();
 }
 
+function togglePrepass() {
+  const g = S.view?.g;
+  if (!g || !canPrepass(g)) return;
+  S.prepass = !S.prepass;
+  renderControls(S.view);
+}
+
 function giveBack() {
   const g = S.view?.g;
   if (!g || !iOwe(g) || S.selected.size !== 1) return;
@@ -939,6 +969,7 @@ document.addEventListener('click', (e) => {
   if (t.dataset.card) tapCard(Number(t.dataset.card));
   else if ('play' in t.dataset) playCards(t.dataset.play);
   else if (t.id === 'pass') pass();
+  else if (t.id === 'prepass') togglePrepass();
   else if (t.id === 'giveBack') giveBack();
   else if (t.id === 'nextHand') act({ t: 'next' });
   else if (t.id === 'toLobby') act({ t: 'lobby' });
@@ -1008,7 +1039,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (g.phase === 'done') { if (playing()) act({ t: 'next' }); } else if (iOwe(g)) giveBack();
     else playCards();
-  } else if (k === 'p') pass();
+  } else if (k === 'p') { if (myTurn(g)) pass(); else togglePrepass(); }
 });
 
 let resizing = null;
