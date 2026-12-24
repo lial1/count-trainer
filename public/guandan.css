@@ -126,8 +126,8 @@ select.in { appearance: auto; }
 .lc.wild { background: linear-gradient(160deg, #fff4d2, #efcf7c); }
 .side-form { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
 .side-form[hidden] { display: none; }
-.side-form .in { min-width: 0; padding: 9px 10px; }
-.side-form .act { min-width: 0; padding: 9px 14px; }
+.side-form .in { flex: 1 1 0; width: auto; min-width: 0; padding: 9px 10px; }
+.side-form .act { flex: none; min-width: 0; padding: 9px 14px; }
 #openSide.new::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--brass); vertical-align: middle; }
 @media (min-width: 900px) {
   body.side-open { padding-right: 300px; }
