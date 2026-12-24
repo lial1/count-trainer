@@ -146,3 +146,62 @@ test('a saved table picks up where it left off', () => {
   back.setCfg({ timer: 15, top: 6, bots: true });
   assert.deepEqual(back.cfg, { timer: 15, top: 14, tribute: true, bots: false }, 'only the timer changes mid game');
 });
+
+test('anyone at the table can chat, and watchers are marked once the game is on', () => {
+  const t = full();
+  t.say('a', '  hello   there ');
+  assert.equal(t.chat[0].text, 'hello there');
+  assert.equal(t.chat[0].name, 'Sam');
+  assert.equal(t.chat[0].watching, false);
+  assert.throws(() => t.say('nobody', 'hi'), /Join/);
+  assert.throws(() => t.say('a', '   '), /message/);
+  t.start();
+  t.join('w', 'Will');
+  t.say('w', 'x'.repeat(500));
+  assert.equal(t.chat[1].watching, true);
+  assert.equal(t.chat[1].text.length, 200);
+  assert.equal(t.view().waiting[0].name, 'Will', 'a late joiner watches');
+  assert.deepEqual(t.log.at(-1), { n: t.log.at(-1).n, at: t.log.at(-1).at, k: 'join', name: 'Will', watching: true });
+  for (let i = 0; i < 80; i += 1) t.say('a', `m${i}`);
+  assert.equal(t.chat.length, 60, 'old messages fall off');
+  assert.equal(t.chat.at(-1).text, 'm79');
+});
+
+test('the log has every move of a hand, in order, and never a card still in a hand', () => {
+  const t = full();
+  t.start();
+  assert.equal(t.log.find((e) => e.k === 'hand').no, 1);
+  const before = t.rev;
+  const first = t.game.turn;
+  step(t);
+  const e = t.log.at(-1);
+  assert.equal(e.k, 'play');
+  assert.equal(e.lead, true);
+  assert.equal(e.name, t.at(first).name);
+  assert.ok(t.rev > before);
+  let guard = 0;
+  while (t.game.phase === 'play' && guard++ < 2000) step(t);
+  assert.equal(t.game.phase, 'done');
+  const kinds = t.log.map((x) => x.k);
+  assert.equal(kinds.at(-1), 'result');
+  assert.ok(kinds.includes('pass') && kinds.includes('out'));
+  const r = t.log.at(-1);
+  assert.equal(r.names.length, 4);
+  assert.equal(r.pair[0], r.names[0]);
+  // Every card code in the log is a card that has left a hand, or was paid as tribute.
+  const held = new Set(t.game.hands.flat().map((c) => `${c.rank}${c.suit}:${c.id}`));
+  const played = t.log.filter((x) => x.k === 'play').flatMap((x) => x.cards.split(' '));
+  assert.equal(played.length, 108 - held.size);
+  assert.ok(t.log.length <= 140);
+  // The next hand writes its header and the tribute.
+  t.act('h', { t: 'next' });
+  const tail = t.log.slice(-4).map((x) => x.k);
+  assert.ok(tail.includes('hand'));
+  assert.ok(tail.includes('tribute') || tail.includes('refused'));
+  // A table saved before the log existed still opens.
+  const old = JSON.parse(JSON.stringify(t));
+  delete old.chat; delete old.log; delete old.rev;
+  const back = GuandanTable.restore(old);
+  back.say('h', 'still here');
+  assert.equal(back.chat.length, 1);
+});

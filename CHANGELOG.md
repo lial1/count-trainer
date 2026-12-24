@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-24
+- Guandan has a Chat button in the header (Lia and Will, mid game): a panel with Chat and Log tabs. It sits on the right on a wide screen and comes up from the bottom on a phone, and the button shows a dot when a message lands while it is closed.
+- Chat: anyone at the table can talk, seated or watching, in the lobby too. The last 60 messages are kept.
+- Watching: someone who opens the invite link after the game has started watches it. Their names show in a "Watching" chip above the table and at the top of the panel, only while their page is open. They never get a hand. The table now holds 16 people (was 8).
+- Log: every play with its cards, passes, who went out in which place, the hand result, tribute and give back, and who joined, grouped by hand with a line before each new lead. The last 140 lines are kept.
+- Chat and log are saved with the table in the host's browser and go out on their own retained message ("feed"), only when they change, so the table re-send every 8 seconds stays small. They use the room key, so everyone with the invite link can read them.
+- Typing in a text box no longer triggers the P (pass) shortcut.
+- After this deploy the host has to refresh first, then everyone else: a guest on the new page talking to a host on the old one gets "Only the host can do that".
+
 ## 2026-12-22
 - Guandan is now played online with friends instead of against the computer (Lia: no bots, no hints). /guandan opens a "create table" card; friends join with the invite link and a name.
 - Lobby: two teams of two. People are seated in turn as they join, anyone can tap an open seat to switch team, and the host can Randomize teams, remove someone, and Start once all four seats are filled. After a game the host goes back to the lobby with the same teams.

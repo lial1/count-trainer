@@ -14,6 +14,7 @@
   <header class="top">
     <h1><a href="./" class="home">True Count</a> <span class="sub">Guandan</span></h1>
     <div class="top-actions">
+      <button class="ghost" id="openSide" hidden>Chat</button>
       <button class="ghost" id="openRules">Rules</button>
       <button class="ghost" id="openSettings" hidden>Settings</button>
     </div>
@@ -43,6 +44,22 @@
   <div class="lobby" id="lobby">
     <div class="lobby-card" id="lobbyCard"></div>
   </div>
+
+  <aside class="side" id="side" aria-label="Chat and log" hidden>
+    <div class="side-head">
+      <div class="side-tabs">
+        <button class="ghost" data-tab="chat">Chat</button>
+        <button class="ghost" data-tab="log">Log</button>
+      </div>
+      <button class="ghost" id="closeSide" aria-label="Close chat">✕</button>
+    </div>
+    <p class="side-watch" id="watchers"></p>
+    <div class="side-list" id="sideList"></div>
+    <form class="side-form" id="chatForm">
+      <input class="in" id="chatIn" maxlength="200" autocomplete="off" placeholder="Message" aria-label="Message">
+      <button class="act primary" type="submit">Send</button>
+    </form>
+  </aside>
 
   <dialog id="setDlg" class="sheet">
     <div class="sheet-head"><h2>Settings</h2><button class="ghost" data-close>Close</button></div>

@@ -7,7 +7,10 @@ import { chooseMove } from './guandan-bot.js';
 export const TIMERS = [0, 15, 30, 60];
 export const TOPS = [6, 10, 14];
 export const DEFAULT_CFG = { timer: 0, top: 14, tribute: true, bots: false };
-export const MAX_PEOPLE = 8;
+export const MAX_PEOPLE = 16;
+export const CHAT_KEEP = 60;
+export const LOG_KEEP = 140;
+export const CHAT_LEN = 200;
 const BOT_NAMES = ['Computer 1', 'Computer 2', 'Computer 3', 'Computer 4'];
 
 export function cleanCfg(c = {}) {
@@ -20,6 +23,9 @@ export function cleanCfg(c = {}) {
 }
 
 export const cleanName = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 16);
+export const cleanText = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, CHAT_LEN);
+// Cards in the log travel as short codes: rank then suit, "14S" for the ace of spades, "17J" for a red joker.
+const code = (c) => `${c.rank}${c.suit}`;
 
 export class GuandanTable {
   constructor(hostPid, hostName, cfg = {}, rng = Math.random) {
@@ -29,12 +35,15 @@ export class GuandanTable {
     this.phase = 'lobby';
     this.players = [];
     this.game = null;
+    this.chat = [];
+    this.log = [];
+    this.rev = 0;
     this.join(hostPid, hostName);
   }
 
   static restore(data, rng = Math.random) {
     const t = Object.create(GuandanTable.prototype);
-    Object.assign(t, data, { rng });
+    Object.assign(t, { chat: [], log: [], rev: 0 }, data, { rng });
     if (data.game) t.game = Guandan.restore(data.game, rng);
     return t;
   }
@@ -48,6 +57,27 @@ export class GuandanTable {
   at(seat) { return this.players.find((p) => p.seat === seat) || null; }
   seatOf(pid) { return this.player(pid)?.seat ?? null; }
   isBot(seat) { return this.phase === 'game' && !this.at(seat); }
+  nameAt(seat) { return this.at(seat)?.name || BOT_NAMES[seat]; }
+
+  // One line in the log of what happened at the table.
+  note(entry) {
+    this.rev += 1;
+    this.log.push({ n: this.rev, at: Date.now(), ...entry });
+    if (this.log.length > LOG_KEEP) this.log.splice(0, this.log.length - LOG_KEEP);
+  }
+
+  // Anyone at the table can talk, seated or watching.
+  say(pid, rawText) {
+    const p = this.player(pid);
+    if (!p) throw new Error('Join the table first');
+    const text = cleanText(rawText);
+    if (!text) throw new Error('Type a message first');
+    this.rev += 1;
+    this.chat.push({ n: this.rev, at: Date.now(), name: p.name, watching: this.phase === 'game' && p.seat === null, text });
+    if (this.chat.length > CHAT_KEEP) this.chat.splice(0, this.chat.length - CHAT_KEEP);
+  }
+
+  feed() { return { chat: this.chat, log: this.log, rev: this.rev }; }
 
   // New people take the first open seat, which fills the two teams in turn.
   join(pid, rawName) {
@@ -62,6 +92,7 @@ export class GuandanTable {
       const open = [0, 1, 2, 3].find((s) => !this.at(s));
       if (open !== undefined) p.seat = open;
     }
+    if (pid !== this.hostPid) this.note({ k: 'join', name, watching: this.phase === 'game' });
     return p;
   }
 
@@ -121,6 +152,42 @@ export class GuandanTable {
     const humans = [0, 1, 2, 3].filter((s) => this.at(s));
     this.game = new Guandan(this.rng, { humans, top: this.cfg.top, tribute: this.cfg.tribute });
     this.phase = 'game';
+    this.noteDeal();
+  }
+
+  noteDeal() {
+    const g = this.game;
+    this.note({ k: 'hand', no: g.handNo, level: g.level });
+    const t = g.tribute;
+    if (!t) return;
+    if (t.refused) { this.note({ k: 'refused', names: t.payers.map((s) => this.nameAt(s)) }); return; }
+    for (const p of t.pays) this.note({ k: 'tribute', name: this.nameAt(p.from), to: this.nameAt(p.to), card: code(p.card) });
+    for (const p of t.pays) if (p.back) this.noteBack(p);
+  }
+
+  noteBack(p) {
+    this.note({ k: 'back', name: this.nameAt(p.to), to: this.nameAt(p.from), card: code(p.back) });
+  }
+
+  // One move by a seat, written to the log. Players, computer players and the timer all go through here.
+  move(seat, msg) {
+    const g = this.game;
+    if (msg.t === 'play') {
+      const lead = !g.trick;
+      const m = g.play(seat, msg.ids, msg.type);
+      const cards = [...m.cards].sort((a, b) => a.rank - b.rank).map(code).join(' ');
+      this.note({ k: 'play', name: this.nameAt(seat), type: m.type, cards, lead });
+      if (!g.active(seat)) this.note({ k: 'out', name: this.nameAt(seat), place: g.finished.indexOf(seat) });
+      const r = g.result;
+      if (r) this.note({ k: 'result', names: r.order.map((s) => this.nameAt(s)), pair: [r.order[0], (r.order[0] + 2) % 4].map((s) => this.nameAt(s)), from: r.from, to: r.to, won: r.won });
+    } else if (msg.t === 'pass') {
+      g.pass(seat);
+      this.note({ k: 'pass', name: this.nameAt(seat) });
+    } else if (msg.t === 'give') {
+      const p = g.owes(seat);
+      g.giveBack(seat, msg.id);
+      this.noteBack(p);
+    }
   }
 
   toLobby() {
@@ -134,10 +201,10 @@ export class GuandanTable {
     if (this.phase !== 'game' || seat === null) throw new Error('You are not in this game');
     if (msg.t === 'play') {
       const ids = Array.isArray(msg.ids) ? msg.ids.slice(0, 10).map(Number) : [];
-      g.play(seat, ids, typeof msg.type === 'string' ? msg.type : undefined);
-    } else if (msg.t === 'pass') g.pass(seat);
-    else if (msg.t === 'give') g.giveBack(seat, Number(msg.id));
-    else if (msg.t === 'next') { if (g.phase === 'done') g.deal(); }
+      this.move(seat, { t: 'play', ids, type: typeof msg.type === 'string' ? msg.type : undefined });
+    } else if (msg.t === 'pass') this.move(seat, { t: 'pass' });
+    else if (msg.t === 'give') this.move(seat, { t: 'give', id: Number(msg.id) });
+    else if (msg.t === 'next') { if (g.phase === 'done') { g.deal(); this.noteDeal(); } }
     else throw new Error('Unknown move');
   }
 
@@ -156,8 +223,8 @@ export class GuandanTable {
     if (!g || g.phase !== 'play' || !this.isBot(g.turn)) return false;
     const seat = g.turn;
     const m = chooseMove(g, seat);
-    if (m) g.play(seat, m.cards.map((c) => c.id), m.type);
-    else g.pass(seat);
+    if (m) this.move(seat, { t: 'play', ids: m.cards.map((c) => c.id), type: m.type });
+    else this.move(seat, { t: 'pass' });
     return true;
   }
 
@@ -165,10 +232,10 @@ export class GuandanTable {
   timeout(seat) {
     const g = this.game;
     if (!g) return;
-    if (g.phase === 'return' && g.owes(seat)) g.giveBack(seat, pickReturn(g.hands[seat], g.level).id);
+    if (g.phase === 'return' && g.owes(seat)) this.move(seat, { t: 'give', id: pickReturn(g.hands[seat], g.level).id });
     else if (g.phase === 'play' && g.turn === seat) {
-      if (g.trick) g.pass(seat);
-      else g.play(seat, [g.hands[seat][g.hands[seat].length - 1].id]);
+      if (g.trick) this.move(seat, { t: 'pass' });
+      else this.move(seat, { t: 'play', ids: [g.hands[seat][g.hands[seat].length - 1].id] });
     }
   }
 

@@ -3,7 +3,7 @@
 // on a private line only that player can read (seal.js).
 
 import { readingsFor, returnable, isWild, power, tier, BJ, RJ } from './guandan-engine.js';
-import { GuandanTable, cleanName, TIMERS, TOPS } from './guandan-table.js';
+import { GuandanTable, cleanName, cleanText, TIMERS, TOPS } from './guandan-table.js';
 import { openRoom, newKey, validKey } from './net.js';
 import { makeIdentity, tagOf, sharedKey, seal, unseal } from './seal.js';
 import { play as sfx, soundPrefs, setSound } from './sound.js';
@@ -51,6 +51,9 @@ const S = {
   queue: Promise.resolve(),
   selected: new Set(), flash: '', flashTimer: 0, lobbySig: '', endArm: false,
   heard: ['', '', '', ''], wasMyTurn: false, heardResult: 0,
+  // chat and log
+  feed: { chat: [], log: [], rev: 0 }, feedAt: 0, feedRev: -1, beats: 0,
+  tab: store.get('gd-tab') === 'log' ? 'log' : 'chat', sideOpen: store.get('gd-side') ?? window.innerWidth >= 900, readN: 0, sideSig: '',
 };
 
 /* ---------- start ---------- */
@@ -129,11 +132,16 @@ async function startHost(code, key, table) {
   publish();
   S.room = await openRoom(code, key, {
     subs: ['in'],
-    onStatus: (st) => { const was = S.net; S.net = st; if (st === 'online' && was !== 'online') publish(false); else draw(); },
+    onStatus: (st) => { const was = S.net; S.net = st; if (st === 'online' && was !== 'online') { S.feedRev = -1; publish(false); } else draw(); },
     onMessage: (_, m) => { S.queue = S.queue.then(() => onHostMsg(m)).catch(() => {}); },
   });
   // Re-send the table now and then, so players can tell the host is still here.
-  setInterval(() => publish(false, false), PING_MS);
+  // The chat and log only go out when they change, plus now and then in case a broker missed them.
+  setInterval(() => {
+    S.beats += 1;
+    if (S.beats % 5 === 0) S.feedRev = -1;
+    publish(false, false);
+  }, PING_MS);
 }
 
 // Starts the turn timer and wakes computer players whenever the table waits on someone new.
@@ -172,6 +180,11 @@ function publish(save = true, priv = true) {
   S.seat = t.seatOf(pid);
   S.hand = t.handOf(pid);
   S.room?.publish('state', { t: 'state', view: S.view, at: now }, true);
+  S.feed = t.feed();
+  if (S.room?.online && S.feed.rev !== S.feedRev) {
+    S.feedRev = S.feed.rev;
+    S.room.publish('feed', { t: 'feed', ...S.feed, at: now }, true);
+  }
   if (priv) for (const p of t.players) if (p.pid !== pid) tell(p.pid, { t: 'you', seat: p.seat, hand: t.handOf(p.pid), at: now });
   draw();
 }
@@ -217,6 +230,7 @@ function apply(who, msg) {
   const t = S.table;
   const host = who === pid;
   if (msg.t === 'hello') t.join(who, msg.name);
+  else if (msg.t === 'chat') t.say(who, msg.text);
   else if (msg.t === 'sit') t.sit(who, Number(msg.seat));
   else if (msg.t === 'stand') t.stand(who);
   else if (['play', 'pass', 'give', 'next'].includes(msg.t)) t.act(who, msg);
@@ -234,7 +248,7 @@ async function startGuest() {
   S.role = 'guest';
   draw();
   S.room = await openRoom(S.code, S.key, {
-    subs: ['state', `to/${S.id.tag}`],
+    subs: ['state', 'feed', `to/${S.id.tag}`],
     onStatus: (st) => {
       if (st === 'online') hello();
       else S.net = 'connecting';
@@ -266,6 +280,13 @@ async function onGuestMsg(topic, m) {
     S.lastState = Date.now();
     S.net = 'online';
     draw();
+    return;
+  }
+  if (topic === 'feed') {
+    if (!m || m.t !== 'feed' || !Array.isArray(m.chat) || !Array.isArray(m.log) || m.at < S.feedAt) return;
+    S.feedAt = m.at;
+    S.feed = { chat: m.chat, log: m.log, rev: m.rev };
+    drawSide();
     return;
   }
   if (!S.hostSecret) return;
@@ -318,6 +339,8 @@ const netNote = () => (S.net === 'away' ? 'The host is away' : S.net !== 'online
 function draw() {
   const v = S.view;
   $('openSettings').hidden = !v;
+  $('openSide').hidden = !v;
+  drawSide();
   if (!v) { card('<h2>Guandan</h2><p class="lede">Connecting to the table…</p>'); return; }
   if (v.phase === 'lobby') renderLobby(v);
   else {
@@ -378,6 +401,103 @@ function renderLobby(v) {
     <p class="err">${esc(S.flash || netNote())}</p>`;
 }
 
+/* ---------- chat, who is watching, log ---------- */
+
+const watchers = (v) => (v?.phase === 'game' ? v.waiting.filter((p) => p.online).map((p) => p.name) : []);
+const unpack = (code) => ({ rank: parseInt(code, 10), suit: code.slice(-1) });
+
+function logCard(code, level) {
+  const c = unpack(String(code));
+  const joker = c.rank >= BJ;
+  const node = el('span', `lc${c.rank === RJ || c.suit === 'H' || c.suit === 'D' ? ' red' : ''}`, joker ? (c.rank === RJ ? 'Red joker' : 'Black joker') : `${face(c.rank)}${SUIT[c.suit] || ''}`);
+  if (!joker && level && isWild(c, level)) node.classList.add('wild');
+  return node;
+}
+
+function logLine(e, level) {
+  const p = el('p');
+  const who = (name) => el('b', '', name);
+  if (e.k === 'hand') return el('h3', 'log-hand', `Hand ${e.no} · level ${face(e.level)}`);
+  if (e.k === 'join') p.append(who(e.name), e.watching ? ' is watching' : ' joined');
+  else if (e.k === 'refused') p.append(`${e.names.join(' and ')} ${e.names.length === 1 ? 'holds' : 'hold'} both red jokers, so no tribute`);
+  else if (e.k === 'tribute') p.append(who(e.name), ` gave ${e.to}`, logCard(e.card, level));
+  else if (e.k === 'back') p.append(who(e.name), ` gave ${e.to} back`, logCard(e.card, level));
+  else if (e.k === 'play') {
+    if (e.lead) p.className = 'lead';
+    p.append(who(e.name), ' ', el('small', '', TYPE[e.type] || ''));
+    for (const code of String(e.cards).split(' ')) p.append(logCard(code, level));
+  } else if (e.k === 'pass') { p.className = 'dim'; p.append(`${e.name} passed`); }
+  else if (e.k === 'out') { p.className = 'note'; p.append(`${e.name} is out ${PLACES[e.place]}`); }
+  else if (e.k === 'result') {
+    p.className = 'note';
+    const gain = e.won ? '' : e.to > e.from ? ` Up ${e.to - e.from}, to level ${face(e.to)}.` : ` Still at ${face(e.to)}.`;
+    p.append(`${e.pair.join(' and ')} ${e.won ? 'win the game.' : 'take the hand.'}${gain} ${e.names.map((n, i) => `${n} ${PLACES[i]}`).join(', ')}.`);
+  } else return null;
+  return p;
+}
+
+function drawSide() {
+  const v = S.view;
+  const open = Boolean(v) && Boolean(S.sideOpen);
+  const side = $('side');
+  side.hidden = !open;
+  document.body.classList.toggle('side-open', open);
+  const { chat, log } = S.feed;
+  const lastN = chat.length ? chat[chat.length - 1].n : 0;
+  if (open && S.tab === 'chat') S.readN = Math.max(S.readN, lastN);
+  const btn = $('openSide');
+  btn.classList.toggle('new', lastN > S.readN);
+  btn.setAttribute('aria-pressed', String(open));
+  if (!open) { S.sideSig = ''; return; }
+  const names = watchers(v);
+  // The table is re-sent every few seconds. Only redraw when something changed, so the list keeps its place.
+  const sig = JSON.stringify([S.tab, S.feed.rev, chat.length, log.length, names]);
+  if (sig === S.sideSig) return;
+  const first = !S.sideSig;
+  S.sideSig = sig;
+  for (const b of side.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === S.tab));
+  const watch = $('watchers');
+  watch.textContent = '';
+  if (v.phase === 'game') {
+    if (names.length) watch.append('Watching: ', el('b', '', names.join(', ')));
+    else watch.append('Nobody is watching');
+  }
+  $('chatForm').hidden = S.tab !== 'chat';
+  const list = $('sideList');
+  const pinned = first || list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  list.textContent = '';
+  if (S.tab === 'chat') {
+    for (const m of chat) {
+      const p = el('p');
+      p.title = new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      p.append(el('b', '', m.name), ' ');
+      if (m.watching) p.append(el('small', '', 'watching'), ' ');
+      p.append(String(m.text));
+      list.append(p);
+    }
+    if (!chat.length) list.append(el('p', 'none', 'No messages yet'));
+  } else {
+    let level = 0;
+    for (const e of log) {
+      if (e.k === 'hand') level = e.level;
+      const node = logLine(e, level);
+      if (node) list.append(node);
+    }
+    if (!log.length) list.append(el('p', 'none', 'Nothing has happened yet'));
+  }
+  if (pinned) list.scrollTop = list.scrollHeight;
+}
+
+function setSide(open, tab = S.tab) {
+  S.sideOpen = open;
+  S.tab = tab;
+  store.set('gd-side', open);
+  store.set('gd-tab', tab);
+  S.sideSig = '';
+  // The table gets narrower or wider with the panel, so the hand is laid out again.
+  draw();
+}
+
 /* ---------- table ---------- */
 
 const me = () => S.seat ?? 0;
@@ -427,6 +547,8 @@ function renderBar(v) {
   for (const t of [mine, 1 - mine]) {
     chip(`${esc(nameOf(v, t))} + ${esc(nameOf(v, t + 2))} <b>${face(g.levels[t])}</b>`, g.levelTeam === t);
   }
+  const names = watchers(v);
+  if (names.length) chip(`Watching <b>${esc(names.join(', '))}</b>`);
 }
 
 function renderSeats(v) {
@@ -739,6 +861,9 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'copyInvite') copyInvite();
   else if (t.id === 'openSettings') openSettings();
   else if (t.id === 'openRules') $('rules').showModal();
+  else if (t.id === 'openSide') setSide(!S.sideOpen);
+  else if (t.id === 'closeSide') setSide(false);
+  else if (t.dataset.tab) setSide(true, t.dataset.tab);
   else if (t.id === 'endGame') {
     // Ending the game takes a second tap, so a stray tap does not throw it away.
     if (!S.endArm) {
@@ -764,6 +889,14 @@ document.addEventListener('change', (e) => {
 });
 
 document.addEventListener('submit', (e) => {
+  if (e.target.id === 'chatForm') {
+    e.preventDefault();
+    const text = cleanText($('chatIn').value);
+    if (!text) return;
+    act({ t: 'chat', text });
+    $('chatIn').value = '';
+    return;
+  }
   if (e.target.id !== 'nameForm') return;
   e.preventDefault();
   const name = cleanName($('nameIn').value);
@@ -776,6 +909,8 @@ document.addEventListener('submit', (e) => {
 window.addEventListener('keydown', (e) => {
   const g = S.view?.g;
   if (!g || S.view.phase !== 'game' || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+  // Typing a message is not a move: P would pass.
+  if (e.target.closest?.('input, textarea, select')) return;
   const k = e.key.toLowerCase();
   if (k === 'enter') {
     if (e.target.closest?.('button.act, button.ghost, input, select')) return;
