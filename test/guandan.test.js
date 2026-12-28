@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Guandan, sortHand, classify, beats, allMoves, returnable, buildDeck, team, partner, nextSeat, power, isWild, RJ, BJ } from '../public/guandan-engine.js';
+import { Guandan, sortHand, classify, beats, allMoves, returnable, payable, buildDeck, team, partner, nextSeat, power, isWild, RJ, BJ } from '../public/guandan-engine.js';
 import { chooseMove } from '../public/guandan-bot.js';
 
 const seeded = (seed) => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
@@ -291,4 +291,46 @@ test('a team at ace wins only by winning a hand at ace with the partner not last
   lead(g, 0); lead(g, 2);
   assert.equal(g.phase, 'done', 'the hand was played at the other team level');
   assert.deepEqual(g.levels, [14, 8]);
+});
+
+test('a payer with their highest card in two suits picks which one to pay', () => {
+  const g = afterOrder([1, 0, 3, 2], (x) => { placeRedJokers(x, [1, 0]); place(x, BJ, [1, 0]); }, [2]);
+  const opts = payable(g.hands[2], g.level);
+  assert.ok(new Set(opts.map((c) => c.suit)).size > 1, 'the stacked hand has a choice');
+  assert.equal(g.phase, 'tribute', 'the hand waits for the pick');
+  assert.equal(g.tribute.pays.length, 0);
+  assert.equal(g.hands[2].length, 27, 'nothing has moved yet');
+  const low = g.hands[2].find((c) => !opts.includes(c));
+  assert.throws(() => g.payTribute(2, low.id), /highest/);
+  assert.throws(() => g.payTribute(1, opts[0].id), /No tribute/);
+  const pick = opts[opts.length - 1];
+  g.payTribute(2, pick.id);
+  assert.equal(g.tribute.pays[0].card, pick, 'the card they picked is the one paid');
+  assert.ok(g.hands[1].includes(pick) || g.tribute.pays[0].back, 'it went to first place');
+  assert.equal(g.phase, 'play', 'a computer winner hands a card back at once');
+  assert.equal(g.turn, 2);
+});
+
+test('a payer whose highest card has one suit pays without being asked', () => {
+  const g = afterOrder([1, 0, 3, 2], (x) => placeRedJokers(x, [2, 1]), [0, 1, 2, 3]);
+  assert.equal(g.tribute.pays[0].card.rank, RJ);
+  assert.equal(g.phase, 'return', 'straight on to the card handed back');
+});
+
+test('the game is won only on a top-level hand that was the winners own to play', () => {
+  const finish = (levelTeam) => {
+    const g = new Guandan(seeded(5), { humans: [] });
+    g.levels = [14, 14];
+    g.level = 14;
+    g.levelTeam = levelTeam;
+    g.hands[0] = [];
+    g.hands[2] = [];
+    g.finished = [0, 2];
+    g.checkEnd();
+    return g;
+  };
+  const theirs = finish(1);
+  assert.equal(theirs.phase, 'done', 'winning the other pair\'s A hand does not end the game');
+  assert.equal(theirs.levelTeam, 0, 'but the next A hand is theirs');
+  assert.equal(finish(0).phase, 'over');
 });

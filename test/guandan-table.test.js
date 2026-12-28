@@ -96,7 +96,7 @@ test('a whole game runs through the table, tribute and all', () => {
   while (t.game.phase !== 'over') {
     const g = t.game;
     if (g.phase === 'play') step(t);
-    else if (g.phase === 'return') for (const s of t.waitingOn()) t.timeout(s);
+    else if (g.phase === 'return' || g.phase === 'tribute') for (const s of t.waitingOn()) t.timeout(s);
     else t.act('h', { t: 'next' });
     assert.ok((guard += 1) < 20000);
   }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-27
+- Guandan tribute (asked in the group chat, the auto pick was breaking straight flushes): a payer whose highest card comes in more than one suit now picks which one to pay ("Pay tribute", only those cards can be chosen). It is still the highest card, as the rules say; a lone highest card and computer players pay at once. New engine phase `tribute` before `return`, new move `pay`; a timeout pays the first of the highest cards. Claude's call to keep it to the highest card rather than any card.
+- Guandan win rule: the game now ends only when a pair wins a top-level hand that was their own to play (they took the hand before it). Before, with both pairs on ace, winning the other pair's ace hand ended the game at once. This is Claude's reading of Austin's "gave u guys a win when it wasn't even ur turn"; the actual game was not on record.
+
 ## 2026-12-24
 - Guandan: a guest's move (play, pass, give back, next hand) now carries an id and is re-sent every 1.5s until the host answers it; the host answers a repeat without applying it twice. Status line shows "Sending your move…" while it waits. Before this a move lost on the relay just vanished (Austin, 12/24: plays ignored for 3 minutes).
 - Guandan: host turn timer, computer players, heartbeat and guest pings run on worker timers (`later`, `cancel`, `every` in guandan.js), so a hidden host tab no longer slows them to one a minute.

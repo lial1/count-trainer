@@ -232,6 +232,14 @@ export function legalMoves(hand, level, current) {
   return current ? moves.filter((m) => beats(m, current)) : moves;
 }
 
+// Cards a loser may pay as tribute: the highest they hold, never the wild. With more than one
+// of that rank, which one goes is theirs to pick, so a straight flush need not be broken.
+export function payable(hand, level) {
+  const plain = hand.filter((c) => !isWild(c, level));
+  const max = Math.max(...plain.map((c) => power(c.rank, level)));
+  return plain.filter((c) => power(c.rank, level) === max);
+}
+
 // Cards a winner may hand back after tribute: 10 or lower, never the wild.
 export function returnable(hand, level) {
   const plain = hand.filter((c) => !isWild(c, level));
@@ -253,7 +261,7 @@ export function pickReturn(hand, level) {
 }
 
 export class Guandan {
-  // humans: seats that pick their own card to hand back after tribute (the rest do it themselves).
+  // humans: seats that pick their own tribute card and the card handed back (the rest do it themselves).
   // top: the level the game is played up to. tribute: whether losers pay tribute between hands.
   constructor(rng = Math.random, { humans = [0, 1, 2, 3], top = ACE, tribute = true } = {}) {
     this.rng = rng;
@@ -304,7 +312,7 @@ export class Guandan {
     const [banker, second, third, dweller] = this.last.order;
     const double = team(third) === team(dweller);
     const payers = double ? [third, dweller] : [dweller];
-    const t = { pays: [], refused: false, leader: null, payers };
+    const t = { pays: [], refused: false, leader: null, payers, picks: {} };
     this.tribute = t;
     const redJokers = payers.reduce((n, s) => n + this.hands[s].filter((c) => c.rank === RJ).length, 0);
     if (redJokers === 2) {
@@ -314,7 +322,35 @@ export class Guandan {
       this.phase = 'play';
       return;
     }
-    const top = (s) => this.hands[s].find((c) => !isWild(c, this.level));
+    // A payer with a choice of suits picks; a lone highest card, or a computer player, pays at once.
+    this.phase = 'tribute';
+    for (const s of payers) {
+      const opts = payable(this.hands[s], this.level);
+      if (!this.humans.includes(s) || opts.every((c) => c.suit === opts[0].suit)) t.picks[s] = opts[0];
+    }
+    this.settleTribute();
+  }
+
+  // Seat still to pick its tribute card.
+  paying(seat) {
+    return this.phase === 'tribute' && this.tribute.payers.includes(seat) && !this.tribute.picks[seat];
+  }
+
+  payTribute(seat, cardId) {
+    if (!this.paying(seat)) throw new Error('No tribute to pay');
+    const card = payable(this.hands[seat], this.level).find((c) => c.id === cardId);
+    if (!card) throw new Error('Tribute is one of your highest cards');
+    this.tribute.picks[seat] = card;
+    this.settleTribute();
+  }
+
+  // Once every payer has a card picked, the cards change hands and the winners hand one back.
+  settleTribute() {
+    const t = this.tribute;
+    if (t.payers.some((s) => !t.picks[s])) return;
+    const [banker, second, third, dweller] = this.last.order;
+    const double = t.payers.length === 2;
+    const top = (s) => t.picks[s];
     const pw = (c) => power(c.rank, this.level);
     if (!double) {
       t.pays.push({ from: dweller, to: banker, card: top(dweller), back: null });
@@ -426,8 +462,11 @@ export class Guandan {
     const place = order.indexOf(partner(banker));
     const gain = place === 1 ? 3 : place === 2 ? 2 : 1;
     const from = this.levels[t];
-    // The game is won by winning a hand played at the top level, with the partner not last.
-    const won = from === this.top && this.level === this.top && place !== 3;
+    // The game is won by winning a hand at the top level that was this team's own to play
+    // (they took the hand before it), with the partner not last. Winning the other team's
+    // top-level hand only earns the right to play their own next.
+    const own = this.levelTeam === null || this.levelTeam === t;
+    const won = from === this.top && this.level === this.top && own && place !== 3;
     if (!won) this.levels[t] = Math.min(this.top, from + gain);
     this.levelTeam = t;
     this.last = { order, team: t, gain, from, to: this.levels[t], won };

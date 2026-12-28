@@ -2,7 +2,7 @@
 // invite link. Everything goes through the encrypted room in net.js, and each player's hand goes
 // on a private line only that player can read (seal.js).
 
-import { readingsFor, returnable, isWild, power, tier, BJ, RJ } from './guandan-engine.js';
+import { readingsFor, returnable, payable, isWild, power, tier, BJ, RJ } from './guandan-engine.js';
 import { GuandanTable, cleanName, cleanText, TIMERS, TOPS, BANKS, GRACE, RETURN_SECS } from './guandan-table.js';
 import { openRoom, newKey, validKey } from './net.js';
 import { makeIdentity, tagOf, sharedKey, seal, unseal } from './seal.js';
@@ -289,7 +289,7 @@ function apply(who, msg) {
   else if (msg.t === 'chat') t.say(who, msg.text);
   else if (msg.t === 'sit') t.sit(who, Number(msg.seat));
   else if (msg.t === 'stand') t.stand(who);
-  else if (['play', 'pass', 'give', 'next'].includes(msg.t)) t.act(who, msg);
+  else if (['play', 'pass', 'give', 'pay', 'next'].includes(msg.t)) t.act(who, msg);
   else if (!host) throw new Error('Only the host can do that');
   else if (msg.t === 'cfg') { t.setCfg(msg.cfg); store.set('gd-cfg', t.cfg); }
   else if (msg.t === 'shuffle') t.randomize();
@@ -369,7 +369,7 @@ function settle() {
 
 // A guest's move is sent again every second or two until the host answers it, so one lost on
 // the way (or sent while the host was cut off) still lands, and the player can see it is on its way.
-const MOVES = ['play', 'pass', 'give', 'next'];
+const MOVES = ['play', 'pass', 'give', 'pay', 'next'];
 every(() => {
   if (!S.pending) return;
   send(S.pending.msg, true);
@@ -620,6 +620,7 @@ function cardEl(c, level, tag = 'div') {
 
 const myTurn = (g) => playing() && g.phase === 'play' && g.turn === me();
 const iOwe = (g) => playing() && g.owes.includes(me());
+const iPay = (g) => playing() && Boolean(g.paying?.includes(me()));
 // Nothing has been played yet this hand.
 const opening = (g) => g.by === null && g.shown.every((x) => x === null) && !g.finished.length;
 
@@ -798,7 +799,8 @@ function renderHand(v) {
   const tallest = Math.max(...cols.map((c) => c.cards.length));
   box.style.setProperty('--cw', `${cw}px`);
   box.style.height = `${(tallest - 1) * down + cw * 1.4 + 14}px`;
-  const allowed = iOwe(g) ? new Set(returnable(hand, g.level).map((c) => c.id)) : null;
+  const allowed = iPay(g) ? new Set(payable(hand, g.level).map((c) => c.id))
+    : iOwe(g) ? new Set(returnable(hand, g.level).map((c) => c.id)) : null;
   const fresh = freshIds(g);
   cols.forEach((col, i) => {
     col.cards.forEach((c, j) => {
@@ -830,6 +832,10 @@ function statusText(v) {
   const banked = g.banks && g.phase === 'play' && left !== null;
   const clock = left === null ? '' : ` · ${banked ? clockText(bankLeft(v, g.turn)) : `${left}s`}`;
   if (g.phase === 'over' || g.phase === 'done') return '';
+  if (g.phase === 'tribute') {
+    if (iPay(g)) return `Pick which of your highest cards to pay as tribute${clock}`;
+    return `Waiting for ${g.paying.map((s) => nameOf(v, s)).join(' and ')} to pick a tribute card${clock}`;
+  }
   if (g.phase === 'return') {
     if (iOwe(g)) {
       const pay = g.tribute.pays.find((p) => p.to === me() && !p.back);
@@ -870,6 +876,10 @@ function renderControls(v) {
   if (!playing()) return;
   if (g.phase === 'done') {
     box.append(button('Next hand', 'nextHand', { primary: true, key: 'Enter' }));
+    return;
+  }
+  if (g.phase === 'tribute') {
+    if (iPay(g)) box.append(button('Pay tribute', 'payTribute', { primary: true, disabled: S.selected.size !== 1, key: 'Enter' }));
     return;
   }
   if (g.phase === 'return') {
@@ -974,7 +984,7 @@ setInterval(() => {
 function tapCard(id) {
   const g = S.view?.g;
   if (!g) return;
-  if (iOwe(g)) S.selected = new Set(S.selected.has(id) ? [] : [id]);
+  if (iOwe(g) || iPay(g)) S.selected = new Set(S.selected.has(id) ? [] : [id]);
   else if (S.selected.has(id)) S.selected.delete(id);
   else S.selected.add(id);
   renderHand(S.view);
@@ -1006,6 +1016,13 @@ function togglePrepass() {
   if (!g || !canPrepass(g)) return;
   S.prepass = !S.prepass;
   renderControls(S.view);
+}
+
+function payTribute() {
+  const g = S.view?.g;
+  if (!g || !iPay(g) || S.selected.size !== 1 || S.pending) return;
+  act({ t: 'pay', id: [...S.selected][0] });
+  S.selected = new Set();
 }
 
 function giveBack() {
@@ -1048,6 +1065,7 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'pass') pass();
   else if (t.id === 'prepass') togglePrepass();
   else if (t.id === 'giveBack') giveBack();
+  else if (t.id === 'payTribute') payTribute();
   else if (t.id === 'nextHand') act({ t: 'next' });
   else if (t.id === 'toLobby') act({ t: 'lobby' });
   else if (t.dataset.sit) act({ t: 'sit', seat: Number(t.dataset.sit) });
@@ -1114,7 +1132,8 @@ window.addEventListener('keydown', (e) => {
   if (k === 'enter') {
     if (e.target.closest?.('button.act, button.ghost, input, select')) return;
     e.preventDefault();
-    if (g.phase === 'done') { if (playing()) act({ t: 'next' }); } else if (iOwe(g)) giveBack();
+    if (g.phase === 'done') { if (playing()) act({ t: 'next' }); } else if (iPay(g)) payTribute();
+    else if (iOwe(g)) giveBack();
     else playCards();
   } else if (k === 'p') { if (myTurn(g)) pass(); else togglePrepass(); }
 });

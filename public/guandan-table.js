@@ -1,7 +1,7 @@
 // A Guandan table: the lobby (who sits where, the two teams, the settings) and the game itself.
 // The host's browser runs this. Seats 0 and 2 are one team, seats 1 and 3 the other.
 
-import { Guandan, pickReturn } from './guandan-engine.js';
+import { Guandan, pickReturn, payable } from './guandan-engine.js';
 import { chooseMove } from './guandan-bot.js';
 
 export const TIMERS = [0, 15, 30, 60];
@@ -191,6 +191,12 @@ export class GuandanTable {
     const t = g.tribute;
     if (!t) return;
     if (t.refused) { this.note({ k: 'refused', names: t.payers.map((s) => this.nameAt(s)) }); return; }
+    // Still being picked: it is written once the cards change hands.
+    if (g.phase !== 'tribute') this.noteTribute();
+  }
+
+  noteTribute() {
+    const t = this.game.tribute;
     for (const p of t.pays) this.note({ k: 'tribute', name: this.nameAt(p.from), to: this.nameAt(p.to), card: code(p.card) });
     for (const p of t.pays) if (p.back) this.noteBack(p);
   }
@@ -214,6 +220,9 @@ export class GuandanTable {
     } else if (msg.t === 'pass') {
       g.pass(seat);
       this.note({ k: 'pass', name: this.nameAt(seat) });
+    } else if (msg.t === 'pay') {
+      g.payTribute(seat, msg.id);
+      if (g.phase !== 'tribute') this.noteTribute();
     } else if (msg.t === 'give') {
       const p = g.owes(seat);
       g.giveBack(seat, msg.id);
@@ -235,15 +244,17 @@ export class GuandanTable {
       this.move(seat, { t: 'play', ids, type: typeof msg.type === 'string' ? msg.type : undefined });
     } else if (msg.t === 'pass') this.move(seat, { t: 'pass' });
     else if (msg.t === 'give') this.move(seat, { t: 'give', id: Number(msg.id) });
+    else if (msg.t === 'pay') this.move(seat, { t: 'pay', id: Number(msg.id) });
     else if (msg.t === 'next') { if (g.phase === 'done') { g.deal(); this.fillBanks(); this.noteDeal(); } }
     else throw new Error('Unknown move');
   }
 
-  // Seats the table is waiting on: whoever is to play, or whoever owes a card back.
+  // Seats the table is waiting on: whoever is to play, to pick a tribute card, or to hand one back.
   waitingOn() {
     const g = this.game;
     if (!g) return [];
     if (g.phase === 'play') return [g.turn];
+    if (g.phase === 'tribute') return g.tribute.payers.filter((s) => g.paying(s));
     if (g.phase === 'return') return g.tribute.pays.filter((p) => !p.back).map((p) => p.to);
     return [];
   }
@@ -263,7 +274,8 @@ export class GuandanTable {
   timeout(seat) {
     const g = this.game;
     if (!g) return;
-    if (g.phase === 'return' && g.owes(seat)) this.move(seat, { t: 'give', id: pickReturn(g.hands[seat], g.level).id });
+    if (g.paying(seat)) this.move(seat, { t: 'pay', id: payable(g.hands[seat], g.level)[0].id });
+    else if (g.phase === 'return' && g.owes(seat)) this.move(seat, { t: 'give', id: pickReturn(g.hands[seat], g.level).id });
     else if (g.phase === 'play' && g.turn === seat) {
       if (g.trick) this.move(seat, { t: 'pass' });
       else this.move(seat, { t: 'play', ids: [g.hands[seat][g.hands[seat].length - 1].id] });
@@ -306,7 +318,9 @@ export class GuandanTable {
         move: g.trick ? { type: g.trick.move.type, key: g.trick.move.key, size: g.trick.move.size } : null,
         finished: g.finished,
         counts: g.hands.map((h) => (h.length <= 10 ? h.length : null)),
-        tribute: g.tribute,
+        // A card picked while the other payer is still choosing stays out of sight.
+        tribute: g.tribute && { ...g.tribute, picks: undefined },
+        paying: g.phase === 'tribute' ? this.waitingOn() : [],
         owes: g.phase === 'return' ? this.waitingOn() : [],
         result: g.result,
         banks: this.cfg.bank ? this.banks : null,
