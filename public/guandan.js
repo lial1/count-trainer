@@ -53,7 +53,7 @@ const S = {
   heard: ['', '', '', ''], wasMyTurn: false, heardResult: 0,
   // chat and log
   feed: { chat: [], log: [], rev: 0 }, feedAt: 0, feedRev: -1, beats: 0,
-  tab: ['log', 'tally'].includes(store.get('gd-tab')) ? store.get('gd-tab') : 'chat', sideOpen: store.get('gd-side') ?? window.innerWidth >= 900, readN: 0, sideSig: '',
+  tab: ['log', 'tally'].includes(store.get('gd-tab')) ? store.get('gd-tab') : 'chat', sideOpen: window.innerWidth >= 900 && (store.get('gd-side') ?? true), readN: 0, sideSig: '',
 };
 
 /* ---------- timers ---------- */
@@ -709,7 +709,9 @@ function renderBar(v) {
     // At the top level, the hands already missed there show next to it.
     const tries = g.levels[t] === g.top && g.fails?.[t] ? ` · missed ${g.fails[t]} of 3` : '';
     const who = duel() ? esc(nameOf(v, t)) : `${esc(nameOf(v, t))} + ${esc(nameOf(v, t + 2))}`;
-    chip(`${who} <b>${face(g.levels[t])}</b>${tries}`, g.levelTeam === t);
+    // A phone has no room for four names in the bar, so the pairs get short labels there.
+    const short = duel() ? who : playing() ? (t === mine ? 'Us' : 'Them') : `Team ${t + 1}`;
+    chip(`<span class="gd-wide">${who}</span><span class="gd-narrow">${short}</span> <b>${face(g.levels[t])}</b>${tries}`, g.levelTeam === t);
   }
   const names = watchers(v);
   if (names.length) chip(`Watching <b>${esc(names.join(', '))}</b>`);
