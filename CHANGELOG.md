@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2026-12-28
+- Guandan computer players plan and count (guandan-bot.js). turnsToEmpty() finds the fewest plays that empty a hand (rank counts only, suits ignored); a lead or a follow that adds plays is marked down (WASTE_LEAD 10, WASTE_FOLLOW 4, picked by self-play). unseen() reads the other three hands as one pile, isTop() says when only a bomb can beat a play; a bot one or two plays from out takes the lead with such a card and finishes. New vs the bots before them, 1000 games: 58.9% of games, 56.2% of hands. Mean 0.15ms a move, worst 5.6ms.
 - Guandan computer players now play straights and keep straight flushes (guandan-bot.js). Before: straights led 0.06 a hand across all four seats, straight flushes 0.07, because the lead score punished a straight's high top card and nothing stopped a bot from spending a straight flush card as a single. Now a straight scores for the loose cards it carries off, and the last copy of a straight flush card costs 12 to use elsewhere. After: straights 0.73 a hand, straight flushes 0.43. New bots vs old over 600 games: 47.7% of games, 49.5% of hands (even within noise, so more varied, not stronger).
 
 ## 2026-12-28

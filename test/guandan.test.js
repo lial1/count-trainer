@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Guandan, sortHand, classify, beats, allMoves, returnable, payable, buildDeck, team, partner, nextSeat, power, isWild, RJ, BJ, duelGain } from '../public/guandan-engine.js';
-import { chooseMove } from '../public/guandan-bot.js';
+import { chooseMove, turnsToEmpty } from '../public/guandan-bot.js';
 
 const seeded = (seed) => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 const RANK = { J: 11, Q: 12, K: 13, A: 14, BJ: 16, RJ: 17 };
@@ -452,4 +452,28 @@ test('a bot leads a straight that carries off its loose cards, and keeps a strai
   give(0, '3S 4S 5S 6S 7S 9H JD KC');
   const m = chooseMove(g, 0);
   assert.ok(m.type !== 'sf' && !m.cards.some((c) => c.suit === 'S'), 'leads a loose card, not a piece of the straight flush');
+});
+
+test('a bot counts the plays a hand needs', () => {
+  const turns = (str, level = 2) => turnsToEmpty(cards(str), level);
+  assert.equal(turns('3S 4D 5C 6S 7D'), 1, 'a straight');
+  assert.equal(turns('3S 3D 3C 9S 9D'), 1, 'a full house');
+  assert.equal(turns('3S 3D 4C 4S 5D 5H KS'), 2, 'a tube and a single');
+  assert.equal(turns('3S 4D 5C 6S 7D 7S 7C 9H'), 3, 'a straight, a pair and a single');
+  assert.equal(turns('5S 5D 5C 5H 9S'), 2, 'a bomb and a single');
+  assert.equal(turns('9S 2H', 2), 1, 'a wild pairs up a single');
+  assert.equal(turns('BJ BJ RJ RJ'), 1, 'four jokers');
+});
+
+test('a bot close to out wins the trick with a card nothing beats, then finishes', () => {
+  const g = new Guandan(seeded(5), { humans: [] });
+  const give = (seat, str) => { g.hands[seat] = cards(str); };
+  g.level = 2;
+  give(0, 'RJ 4S 6S 6D');
+  give(1, '9S 9D 10S JD QS');
+  give(2, '3S 3D 8C');
+  give(3, 'KS AD 7C 7D');
+  g.turn = 0;
+  g.trick = { move: { type: 'single', key: 13, size: 1, cards: cards('KS') }, by: 3 };
+  assert.equal(chooseMove(g, 0).cards[0].rank, 17, 'red joker takes the lead back');
 });
