@@ -244,8 +244,9 @@ export class GuandanTable {
       const ids = Array.isArray(msg.ids) ? msg.ids.slice(0, 10).map(Number) : [];
       this.move(seat, { t: 'play', ids, type: typeof msg.type === 'string' ? msg.type : undefined });
     } else if (msg.t === 'pass') this.move(seat, { t: 'pass' });
-    else if (msg.t === 'give') this.move(seat, { t: 'give', id: Number(msg.id) });
-    else if (msg.t === 'pay') this.move(seat, { t: 'pay', id: Number(msg.id) });
+    // The card travels as `card`: a guest's move carries its own `id`, the one the host answers.
+    else if (msg.t === 'give') this.move(seat, { t: 'give', id: Number(msg.card) });
+    else if (msg.t === 'pay') this.move(seat, { t: 'pay', id: Number(msg.card) });
     else if (msg.t === 'next') { if (g.phase === 'done') { g.deal(); this.fillBanks(); this.noteDeal(); } }
     else throw new Error('Unknown move');
   }

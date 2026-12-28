@@ -1025,14 +1025,14 @@ function togglePrepass() {
 function payTribute() {
   const g = S.view?.g;
   if (!g || !iPay(g) || S.selected.size !== 1 || S.pending) return;
-  act({ t: 'pay', id: [...S.selected][0] });
+  act({ t: 'pay', card: [...S.selected][0] });
   S.selected = new Set();
 }
 
 function giveBack() {
   const g = S.view?.g;
   if (!g || !iOwe(g) || S.selected.size !== 1 || S.pending) return;
-  act({ t: 'give', id: [...S.selected][0] });
+  act({ t: 'give', card: [...S.selected][0] });
   S.selected = new Set();
 }
 

@@ -267,3 +267,25 @@ test('hands stay hidden during play and are shown to everyone once the hand is o
   assert.equal(lines.length, left.filter((h) => h.length).length);
   assert.equal(t.log.at(-1).k, 'left', 'after the result line');
 });
+
+test('a guest move carries its own id, and the tribute card still gets through', async () => {
+  const { payable, returnable } = await import('../public/guandan-engine.js');
+  const t = full();
+  t.start();
+  const g = t.game;
+  g.last = { order: [0, 1, 2, 3], team: 0, gain: 1 };
+  g.levelTeam = 0;
+  g.deal();
+  let n = 0;
+  while (g.phase === 'tribute') {
+    const s = t.waitingOn()[0];
+    t.act(t.at(s).pid, { t: 'pay', card: payable(g.hands[s], g.level)[0].id, id: `move-${n += 1}` });
+  }
+  if (!g.tribute.refused) {
+    assert.equal(g.phase, 'return');
+    const s = t.waitingOn()[0];
+    assert.throws(() => t.act(t.at(s).pid, { t: 'give', id: 'move-x' }), /10 or lower/, 'the move id is not a card');
+    t.act(t.at(s).pid, { t: 'give', card: returnable(g.hands[s], g.level)[0].id, id: 'move-y' });
+  }
+  assert.equal(g.phase, 'play');
+});
