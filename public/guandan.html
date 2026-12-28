@@ -50,6 +50,7 @@
       <div class="side-tabs">
         <button class="ghost" data-tab="chat">Chat</button>
         <button class="ghost" data-tab="log">Log</button>
+        <button class="ghost" data-tab="tally">Tally</button>
       </div>
       <button class="ghost" id="closeSide" aria-label="Close chat">✕</button>
     </div>
@@ -64,6 +65,11 @@
   <dialog id="setDlg" class="sheet">
     <div class="sheet-head"><h2>Settings</h2><button class="ghost" data-close>Close</button></div>
     <div id="setBody"></div>
+  </dialog>
+
+  <dialog id="pileDlg" class="sheet wide">
+    <div class="sheet-head"><h2>Hand I passed</h2><button class="ghost" data-close>Close</button></div>
+    <p class="pile-cards" id="pileBody"></p>
   </dialog>
 
   <dialog id="rules" class="sheet wide">
@@ -87,8 +93,10 @@
     <h3>Going up</h3>
     <p>The team of the first player out goes up: 3 levels if the partner is second, 2 if third, 1 if last. To win the game, win a hand played at ace (or at the level the host set) with your partner not last. It has to be your own ace hand: the one you play after taking the hand before it. Miss your own ace hand three times and you go back to 2.</p>
     <h3>Tribute</h3>
-    <p>Before the next hand, last place gives their highest card to first place, who hands back any card 10 or lower, and last place leads. If one team took both first and second, both losers pay, the higher card goes to first place, and whoever paid it leads. Losers holding both red jokers pay nothing and first place leads. The wild card is never paid. If your highest card comes in more than one suit, you pick which one to pay.</p>
+    <p>Before the next hand, last place gives their highest card to first place, who hands back any card 10 or lower, and last place leads. If one team took both first and second, both losers pay, the higher card goes to first place, and whoever paid it leads. Losers holding both red jokers pay nothing and first place leads, and the table is told who held them. The wild card is never paid. If your highest card comes in more than one suit, you pick which one to pay.</p>
     <p>Players call their count once they are down to 10 cards or fewer.</p>
+    <h3>1v1</h3>
+    <p>The host can set the table to two players. The deck is still cut into four hands of 27. Each player looks at two of them and plays one, so your opponent holds one of the two hands you never saw. The hand ends when one player is out. The winner goes up 1 level, 2 if the loser still holds 5 cards or more, 3 if 10 or more. Tribute and the ace rule work the same way.</p>
   </dialog>
 
   <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>

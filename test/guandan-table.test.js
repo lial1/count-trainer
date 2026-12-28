@@ -144,7 +144,7 @@ test('a saved table picks up where it left off', () => {
   step(back);
   assert.equal(back.cfg.timer, 30);
   back.setCfg({ timer: 15, top: 6, bots: true });
-  assert.deepEqual(back.cfg, { timer: 15, top: 14, tribute: true, bots: false, log: true, bank: 0 }, 'only the timer and the log change mid game');
+  assert.deepEqual(back.cfg, { timer: 15, top: 14, tribute: true, bots: false, log: true, bank: 0, duel: false }, 'only the timer and the log change mid game');
 });
 
 test('anyone at the table can chat, and watchers are marked once the game is on', () => {
@@ -288,4 +288,60 @@ test('a guest move carries its own id, and the tribute card still gets through',
     t.act(t.at(s).pid, { t: 'give', card: returnable(g.hands[s], g.level)[0].id, id: 'move-y' });
   }
   assert.equal(g.phase, 'play');
+});
+
+test('1v1 table: two seats, a private pick of one of two hands, and the game runs', () => {
+  const t = new GuandanTable('h', 'Lia', {}, seeded(4));
+  t.join('a', 'Sam');
+  t.join('b', 'Max');
+  assert.equal(t.seatOf('b'), 2);
+  t.setCfg({ duel: true });
+  assert.equal(t.seatOf('b'), null, 'the third person stands when the table goes 1v1');
+  assert.throws(() => t.sit('b', 2), /No such seat/);
+  assert.equal(t.canStart(), true);
+  t.start();
+  const v = t.view();
+  assert.equal(v.g.phase, 'pick');
+  assert.deepEqual(v.g.picking, [0, 1]);
+  assert.deepEqual(v.g.counts, [null, null, null, null], 'no card counts while hands are being picked');
+  assert.equal(JSON.stringify(v).includes('offers'), false, 'piles are never in the shared view');
+  assert.equal(v.seats[2], null);
+  assert.deepEqual(t.pilesOf('h').offers.map((p) => p.length), [27, 27]);
+  assert.equal(t.pilesOf('b'), null, 'a watcher sees no piles');
+  assert.throws(() => t.act('b', { t: 'pick', pile: 0 }), /not in this game/);
+  t.act('h', { t: 'pick', pile: 1 });
+  assert.equal(t.pilesOf('h').offers, null);
+  assert.equal(t.pilesOf('h').passed.length, 27);
+  t.timeout(1);
+  assert.equal(t.game.phase, 'play', 'the timer picks the first pile for a player who is away');
+  assert.equal(t.handOf('a').length, 27);
+  let guard = 0;
+  while (t.game.phase === 'play') { assert.ok((guard += 1) < 3000); step(t); }
+  const r = t.game.result;
+  assert.equal(t.history.length, 1);
+  assert.deepEqual(t.history[0].names, [t.nameAt(r.order[0])]);
+  assert.equal(t.view().history[0].no, 1);
+});
+
+test('the tally keeps one line a hand, with the log on or off', () => {
+  const t = full({ log: false, tribute: false });
+  t.start();
+  for (let hand = 1; hand <= 2; hand += 1) {
+    let guard = 0;
+    while (t.game.phase === 'play') { assert.ok((guard += 1) < 5000); step(t); }
+    if (t.game.phase === 'over') break;
+    const h = t.history[hand - 1];
+    const r = t.game.result;
+    assert.deepEqual([h.no, h.team, h.from, h.to], [hand, r.team, r.from, r.to]);
+    assert.equal(h.names.length, 2);
+    assert.equal(h.order.length, 4);
+    t.act('h', { t: 'next' });
+  }
+  assert.ok(t.history.length >= 1);
+  assert.equal(t.log.length, 0);
+  const back = GuandanTable.restore(JSON.parse(JSON.stringify(t)), seeded(2));
+  assert.deepEqual(back.history, t.history);
+  t.toLobby();
+  t.start();
+  assert.equal(t.history.length, 0, 'a new game starts a new tally');
 });

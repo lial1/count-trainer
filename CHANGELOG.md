@@ -1,6 +1,9 @@
 # Changelog
 
 ## 2026-12-28
+- Guandan 1v1 (asked in the group chat): a "1v1" box in the lobby (`cfg.duel`). Seats 0 and 1 play. The deck is still cut into four piles of 27, each player is shown two (privately, on their own line) and plays one, so the opponent holds one of the two never seen. New `pick` phase before tribute, `choose(seat, i)`, a "Hand I passed" button to look at the pile let go. The hand ends when one player is out. Scoring is my pick, not from the chat: up 1, 2 if the loser holds 5 or more cards, 3 if 10 or more (`duelGain`). Tribute, red jokers and the three misses at the top work as in the four player game. With a timer or time bank on, the pick gets 60 seconds, then the first pile is taken.
+- Guandan: when tribute is called off by the red jokers, the table and the log now say who held them (one player with both, or the two with one each): `tribute.holders`.
+- Guandan: a Tally tab next to Chat and Log, hands won by each side and one line a hand (level, who took it, levels gained, finishing order). Kept on the table (`history`) whether or not the log is on, and cleared when a new game starts.
 - Blackjack H17 (asked in the group chat): "Dealer hits soft 17" is a setting in the trainer (Settings, off by default, locked mid round) and a checkbox when creating a Home game table, shown under the shoe for everyone. `dealerDraws()` in engine.js is the one dealer rule both use.
 - Trainer with H17 on: basic strategy changes in three plays (double 11 v A, double soft 18 v 2, double soft 19 v 6), plus with surrender on give up 15 v A, 17 v A and 8,8 v A. Four indexes move (11 v A to -1, 10 v A to +3, 12 v 6 to -3, surrender 15 v A to -1): `deviations(h17)`. The drill and the Learn sheet follow the setting. Measured with `node scripts/index-check.mjs 600000 6 h17`: 11 v A -0.5, 10 v A 2.6, 12 v 6 -3.9, 15 v A -1.4. The one strategy table is still used for every deck count, as before.
 

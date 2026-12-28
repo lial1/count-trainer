@@ -3,7 +3,7 @@
 // on a private line only that player can read (seal.js).
 
 import { readingsFor, returnable, payable, isWild, power, tier, BJ, RJ } from './guandan-engine.js';
-import { GuandanTable, cleanName, cleanText, TIMERS, TOPS, BANKS, GRACE, RETURN_SECS } from './guandan-table.js';
+import { GuandanTable, cleanName, cleanText, TIMERS, TOPS, BANKS, GRACE, RETURN_SECS, PICK_SECS } from './guandan-table.js';
 import { openRoom, newKey, validKey } from './net.js';
 import { makeIdentity, tagOf, sharedKey, seal, unseal } from './seal.js';
 import { play as sfx, soundPrefs, setSound } from './sound.js';
@@ -43,7 +43,7 @@ const NAME_KEY = ALT ? `gd-name-${ALT}` : 'gd-name';
 
 const S = {
   role: null, code: '', key: '', id: null, room: null, net: 'connecting',
-  view: null, seat: null, hand: [],
+  view: null, seat: null, hand: [], piles: null,
   // host
   table: null, seen: new Map(), links: new Map(), peers: new Map(), acks: new Map(), token: null, deadline: 0, turnTimer: 0, botTimer: 0,
   // guest
@@ -53,7 +53,7 @@ const S = {
   heard: ['', '', '', ''], wasMyTurn: false, heardResult: 0,
   // chat and log
   feed: { chat: [], log: [], rev: 0 }, feedAt: 0, feedRev: -1, beats: 0,
-  tab: store.get('gd-tab') === 'log' ? 'log' : 'chat', sideOpen: store.get('gd-side') ?? window.innerWidth >= 900, readN: 0, sideSig: '',
+  tab: ['log', 'tally'].includes(store.get('gd-tab')) ? store.get('gd-tab') : 'chat', sideOpen: store.get('gd-side') ?? window.innerWidth >= 900, readN: 0, sideSig: '',
 };
 
 /* ---------- timers ---------- */
@@ -134,7 +134,7 @@ function nameCard(mode) {
   card(`
     <form id="nameForm" data-mode="${mode}">
       <h2>Guandan</h2>
-      <p class="lede">${mode === 'create' ? 'Four players, two teams. Start a table and send your friends the link.' : 'You have been invited to a table.'}</p>
+      <p class="lede">${mode === 'create' ? 'Four players in two teams, or 1v1. Start a table and send your friends the link.' : 'You have been invited to a table.'}</p>
       <label for="nameIn">Your name</label>
       <input class="in" id="nameIn" maxlength="16" autocomplete="nickname" value="${esc(name)}" placeholder="Your name" required>
       <button class="act primary" type="submit">${mode === 'create' ? 'Create table' : 'Join table'}</button>
@@ -195,8 +195,8 @@ function arm() {
     if (t.game.phase === 'play') {
       ms = t.allowance(people[0]);
       S.thinking = { seat: people[0], at: Date.now() };
-    } else ms = RETURN_SECS * 1000;
-  } else if (people.length && t.cfg.timer) ms = t.cfg.timer * 1000;
+    } else ms = (t.game.phase === 'pick' ? PICK_SECS : RETURN_SECS) * 1000;
+  } else if (people.length && t.cfg.timer) ms = (t.game.phase === 'pick' ? PICK_SECS : t.cfg.timer) * 1000;
   if (ms) {
     S.deadline = Date.now() + ms;
     S.turnTimer = later(() => {
@@ -222,6 +222,7 @@ function publish(save = true, priv = true) {
   S.view = { ...t.view({ online, tags, deadline: S.deadline }), hostPub: S.id.pub };
   S.seat = t.seatOf(pid);
   S.hand = t.handOf(pid);
+  S.piles = t.pilesOf(pid);
   S.room?.publish('state', { t: 'state', view: S.view, at: now }, true);
   S.feed = t.feed();
   if (S.room?.online && S.feed.rev !== S.feedRev) {
@@ -240,7 +241,7 @@ async function tell(who, data) {
 
 // A player's own seat and cards, plus the last move of theirs that went through.
 function tellHand(p, now = Date.now()) {
-  tell(p.pid, { t: 'you', seat: p.seat, hand: S.table.handOf(p.pid), ack: S.acks.get(p.pid) || '', at: now });
+  tell(p.pid, { t: 'you', seat: p.seat, hand: S.table.handOf(p.pid), piles: S.table.pilesOf(p.pid), ack: S.acks.get(p.pid) || '', at: now });
 }
 
 async function onHostMsg(m) {
@@ -289,7 +290,7 @@ function apply(who, msg) {
   else if (msg.t === 'chat') t.say(who, msg.text);
   else if (msg.t === 'sit') t.sit(who, Number(msg.seat));
   else if (msg.t === 'stand') t.stand(who);
-  else if (['play', 'pass', 'give', 'pay', 'next'].includes(msg.t)) t.act(who, msg);
+  else if (['play', 'pass', 'give', 'pay', 'pick', 'next'].includes(msg.t)) t.act(who, msg);
   else if (!host) throw new Error('Only the host can do that');
   else if (msg.t === 'cfg') { t.setCfg(msg.cfg); store.set('gd-cfg', t.cfg); }
   else if (msg.t === 'shuffle') t.randomize();
@@ -354,6 +355,7 @@ async function onGuestMsg(topic, m) {
     S.youAt = msg.at;
     S.seat = msg.seat;
     S.hand = Array.isArray(msg.hand) ? msg.hand : [];
+    S.piles = msg.piles || null;
     draw();
   } else if (msg.t === 'err') {
     if (S.pending && msg.id === S.pending.msg.id) settle();
@@ -369,7 +371,7 @@ function settle() {
 
 // A guest's move is sent again every second or two until the host answers it, so one lost on
 // the way (or sent while the host was cut off) still lands, and the player can see it is on its way.
-const MOVES = ['play', 'pass', 'give', 'pay', 'next'];
+const MOVES = ['play', 'pass', 'give', 'pay', 'pick', 'next'];
 every(() => {
   if (!S.pending) return;
   send(S.pending.msg, true);
@@ -438,6 +440,7 @@ function draw() {
 
 function cfgLine(cfg) {
   return [
+    ...(cfg.duel ? ['1v1'] : []),
     cfg.bank ? `${cfg.bank} min each a hand, then ${GRACE}s a move` : cfg.timer ? `${cfg.timer}s a turn` : 'No turn timer',
     `Play to ${cfg.top === 14 ? 'ace' : face(cfg.top)}`,
     cfg.tribute ? 'Tribute on' : 'Tribute off',
@@ -469,20 +472,21 @@ function renderLobby(v) {
       <div><label for="cfgBank">Time bank</label><select class="in" id="cfgBank">${opt(BANKS, v.cfg.bank, (x) => (x ? `${x} min a hand` : 'Off'))}</select></div>
       <div><label for="cfgTop">Play to</label><select class="in" id="cfgTop">${opt(TOPS, v.cfg.top, (x) => (x === 14 ? 'Ace' : face(x)))}</select></div>
     </div>
+    <label class="check-row"><input type="checkbox" id="cfgDuel" ${v.cfg.duel ? 'checked' : ''}> 1v1 (two players, each picks one of two hands)</label>
     <label class="check-row"><input type="checkbox" id="cfgTribute" ${v.cfg.tribute ? 'checked' : ''}> Tribute between hands</label>
     <label class="check-row"><input type="checkbox" id="cfgLog" ${v.cfg.log ? 'checked' : ''}> Log of every move</label>
-    <label class="check-row"><input type="checkbox" id="cfgBots" ${v.cfg.bots ? 'checked' : ''}> Computer players in empty seats</label>`
+    <label class="check-row"><input type="checkbox" id="cfgBots" ${v.cfg.bots ? 'checked' : ''}> ${v.cfg.duel ? 'Computer player in the empty seat' : 'Computer players in empty seats'}</label>`
     : `<p class="lede cfg">${cfgLine(v.cfg)}</p>`;
   $('lobbyCard').innerHTML = `
     <h2>Guandan</h2>
     <div class="teams">
-      <div class="team"><h3>Team 1</h3>${slot(0)}${slot(2)}</div>
-      <div class="team"><h3>Team 2</h3>${slot(1)}${slot(3)}</div>
+      <div class="team"><h3>${v.cfg.duel ? 'Player 1' : 'Team 1'}</h3>${slot(0)}${v.cfg.duel ? '' : slot(2)}</div>
+      <div class="team"><h3>${v.cfg.duel ? 'Player 2' : 'Team 2'}</h3>${slot(1)}${v.cfg.duel ? '' : slot(3)}</div>
     </div>
     ${v.waiting.length ? `<p class="lede waiting">Not seated: ${v.waiting.map((p) => esc(p.name)).join(', ')}</p>` : ''}
     <div class="lobby-row">
       <button class="act" id="copyInvite">Copy invite link</button>
-      ${host ? '<button class="act" id="shuffle">Randomize teams</button>' : ''}
+      ${host ? `<button class="act" id="shuffle">${v.cfg.duel ? 'Randomize seats' : 'Randomize teams'}</button>` : ''}
     </div>
     ${settings}
     ${host ? `<button class="act primary" id="start" ${v.canStart ? '' : 'disabled'}>Start game</button>` : `<p class="lede">Waiting for ${esc(hostName)} to start</p>`}
@@ -507,7 +511,8 @@ function logLine(e, level) {
   const who = (name) => el('b', '', name);
   if (e.k === 'hand') return el('h3', 'log-hand', `Hand ${e.no} · level ${face(e.level)}`);
   if (e.k === 'join') p.append(who(e.name), e.watching ? ' is watching' : ' joined');
-  else if (e.k === 'refused') p.append(`${e.names.join(' and ')} ${e.names.length === 1 ? 'holds' : 'hold'} both red jokers, so no tribute`);
+  else if (e.k === 'refused') p.append(`${e.names.join(' and ')} ${e.each ? 'each hold a red joker' : e.names.length === 1 ? 'holds both red jokers' : 'hold both red jokers'}, so no tribute`);
+  else if (e.k === 'picked') { p.className = 'dim'; p.append(`${e.name} picked a hand`); }
   else if (e.k === 'tribute') p.append(who(e.name), ` gave ${e.to}`, logCard(e.card, level));
   else if (e.k === 'back') p.append(who(e.name), ` gave ${e.to} back`, logCard(e.card, level));
   else if (e.k === 'play') {
@@ -522,8 +527,9 @@ function logLine(e, level) {
   else if (e.k === 'result') {
     p.className = 'note';
     const gain = e.won ? '' : e.to > e.from ? ` Up ${e.to - e.from}, to level ${face(e.to)}.` : ` Still at ${face(e.to)}.`;
-    p.append(`${e.pair.join(' and ')} ${e.won ? 'win the game.' : 'take the hand.'}${gain} ${e.names.map((n, i) => `${n} ${PLACES[i]}`).join(', ')}.`);
-  } else if (e.k === 'reset') { p.className = 'note'; p.append(`${e.names.join(' and ')} missed their top level three times and go back to 2.`); }
+    const solo = e.pair.length === 1;
+    p.append(`${e.pair.join(' and ')} ${e.won ? (solo ? 'wins the game.' : 'win the game.') : solo ? 'takes the hand.' : 'take the hand.'}${gain} ${e.names.map((n, i) => `${n} ${PLACES[i]}`).join(', ')}.`);
+  } else if (e.k === 'reset') { p.className = 'note'; p.append(`${e.names.join(' and ')} missed their top level three times and ${e.names.length === 1 ? 'goes' : 'go'} back to 2.`); }
   else return null;
   return p;
 }
@@ -536,17 +542,18 @@ function drawSide() {
   document.body.classList.toggle('side-open', open);
   const { chat, log } = S.feed;
   const lastN = chat.length ? chat[chat.length - 1].n : 0;
-  if (open && (S.tab === 'chat' || v.cfg.log === false)) S.readN = Math.max(S.readN, lastN);
+  if (open && (S.tab === 'chat' || (S.tab === 'log' && v.cfg.log === false))) S.readN = Math.max(S.readN, lastN);
   const btn = $('openSide');
   btn.classList.toggle('new', lastN > S.readN);
   btn.setAttribute('aria-pressed', String(open));
   if (!open) { S.sideSig = ''; return; }
   // The host can turn the log off for the table, which takes the tab away.
   const logOn = v.cfg.log !== false;
-  const tab = logOn ? S.tab : 'chat';
+  const tab = logOn || S.tab !== 'log' ? S.tab : 'chat';
+  const history = v.history || [];
   const names = watchers(v);
   // The table is re-sent every few seconds. Only redraw when something changed, so the list keeps its place.
-  const sig = JSON.stringify([tab, logOn, S.feed.rev, chat.length, log.length, names]);
+  const sig = JSON.stringify([tab, logOn, S.feed.rev, chat.length, log.length, names, history.length, v.phase]);
   if (sig === S.sideSig) return;
   const first = !S.sideSig;
   S.sideSig = sig;
@@ -574,6 +581,28 @@ function drawSide() {
       list.append(p);
     }
     if (!chat.length) list.append(el('p', 'none', 'No messages yet'));
+  } else if (tab === 'tally') {
+    // Hands won by each side, then every hand so far, newest last.
+    const duel = Boolean(v.cfg.duel);
+    if (v.phase === 'game') {
+      const score = el('p', 'tally-score');
+      [0, 1].forEach((t, i) => {
+        const side = (duel ? [t] : [t, t + 2]).map((x) => v.seats[x]?.name || '').join(' + ');
+        if (i) score.append(' · ');
+        score.append(`${side} `, el('b', '', String(history.filter((h) => h.team === t).length)));
+      });
+      list.append(score);
+    }
+    for (const h of history) {
+      const p = el('p', 'tally-row');
+      const solo = h.names.length === 1;
+      const what = h.won ? (solo ? 'wins the game' : 'win the game') : h.to > h.from ? `up ${h.to - h.from} to ${face(h.to)}` : `still at ${face(h.to)}`;
+      p.append(el('small', '', `Hand ${h.no} · level ${face(h.level)}`), el('br'), el('b', '', h.names.join(' + ')), ` ${what}`);
+      if (h.reset != null) p.append(' · a miss at the top sent a side back to 2');
+      if (!solo) p.append(el('br'), el('small', '', h.order.map((n, i) => `${n} ${PLACES[i]}`).join(', ')));
+      list.append(p);
+    }
+    if (!history.length) list.append(el('p', 'none', 'No hands finished yet'));
   } else {
     let level = 0;
     for (const e of log) {
@@ -600,7 +629,13 @@ function setSide(open, tab = S.tab) {
 
 const me = () => S.seat ?? 0;
 const playing = () => S.seat !== null && S.seat !== undefined;
-const rel = (seat) => (seat - me() + 4) % 4;
+const duel = () => Boolean(S.view?.cfg.duel);
+// Where a seat sits on this screen: 0 is the bottom, 2 across. In a 1v1 game the other player is across.
+const rel = (seat) => (duel() ? (seat === me() ? 0 : 2) : (seat - me() + 4) % 4);
+const seatsIn = () => (duel() ? [0, 1] : [0, 1, 2, 3]);
+// The names on one side: a pair, or one player in a 1v1 game.
+const sideOf = (v, t) => (duel() ? nameOf(v, t) : `${nameOf(v, t)} and ${lower(nameOf(v, t + 2))}`);
+const solo = (v, t) => duel() && nameOf(v, t) !== 'You';
 const nameOf = (v, seat) => (playing() && seat === me() ? 'You' : v.seats[seat]?.name || 'Empty seat');
 const lower = (name) => (name === 'You' ? 'you' : name);
 const cardName = (c) => (c.rank === RJ ? 'red joker' : c.rank === BJ ? 'black joker' : `${face(c.rank)}${SUIT[c.suit]}`);
@@ -622,6 +657,7 @@ function cardEl(c, level, tag = 'div') {
 const myTurn = (g) => playing() && g.phase === 'play' && g.turn === me();
 const iOwe = (g) => playing() && g.owes.includes(me());
 const iPay = (g) => playing() && Boolean(g.paying?.includes(me()));
+const iPick = (g) => playing() && Boolean(g.picking?.includes(me()));
 // Nothing has been played yet this hand.
 const opening = (g) => g.by === null && g.shown.every((x) => x === null) && !g.finished.length;
 
@@ -672,7 +708,8 @@ function renderBar(v) {
   for (const t of [mine, 1 - mine]) {
     // At the top level, the hands already missed there show next to it.
     const tries = g.levels[t] === g.top && g.fails?.[t] ? ` · missed ${g.fails[t]} of 3` : '';
-    chip(`${esc(nameOf(v, t))} + ${esc(nameOf(v, t + 2))} <b>${face(g.levels[t])}</b>${tries}`, g.levelTeam === t);
+    const who = duel() ? esc(nameOf(v, t)) : `${esc(nameOf(v, t))} + ${esc(nameOf(v, t + 2))}`;
+    chip(`${who} <b>${face(g.levels[t])}</b>${tries}`, g.levelTeam === t);
   }
   const names = watchers(v);
   if (names.length) chip(`Watching <b>${esc(names.join(', '))}</b>`);
@@ -680,7 +717,9 @@ function renderBar(v) {
 
 function renderSeats(v) {
   const g = v.g;
-  for (let s = 0; s < 4; s += 1) {
+  // A 1v1 game leaves the two side seats empty.
+  for (const r of [1, 3]) { $(`seat${r}`).hidden = duel(); if (duel()) $(`seat${r}`).textContent = ''; }
+  for (const s of seatsIn()) {
     const r = rel(s);
     if (r === 0) continue;
     const seat = $(`seat${r}`);
@@ -689,7 +728,7 @@ function renderSeats(v) {
     seat.classList.toggle('turn', g.phase === 'play' && g.turn === s);
     seat.classList.toggle('away', Boolean(p && !p.online));
     const name = el('div', 'gd-name', p?.name || '');
-    if (playing() && r === 2) name.append(el('small', '', 'partner'));
+    if (playing() && r === 2 && !duel()) name.append(el('small', '', 'partner'));
     seat.append(name);
     const place = g.finished.indexOf(s);
     if (g.banks && p && !p.bot && place < 0 && g.phase !== 'done' && g.phase !== 'over') {
@@ -710,7 +749,8 @@ function renderSeats(v) {
 
 function renderPlays(v) {
   const g = v.g;
-  for (let s = 0; s < 4; s += 1) {
+  if (duel()) for (const r of [1, 3]) $(`play${r}`).textContent = '';
+  for (const s of seatsIn()) {
     const zone = $(`play${rel(s)}`);
     zone.textContent = '';
     const shown = g.shown[s];
@@ -730,9 +770,11 @@ function tributeLines(v) {
   const t = v.g.tribute;
   if (!t) return [];
   if (t.refused) {
-    const who = t.payers.map((s) => nameOf(v, s));
+    // Calling off tribute means showing the jokers, so everyone sees who held them.
+    const who = (t.holders || t.payers).map((s) => nameOf(v, s));
     const one = who.length === 1 && who[0] !== 'You';
-    return [`${who.join(' and ')} ${one ? 'holds' : 'hold'} both red jokers, so no tribute.`];
+    const what = t.holders?.length === 2 ? 'each hold a red joker' : one ? 'holds both red jokers' : 'hold both red jokers';
+    return [`${who.map((n, i) => (i ? lower(n) : n)).join(' and ')} ${what}, so no tribute.`];
   }
   return t.pays.map((p) => {
     const gave = `${nameOf(v, p.from)} gave ${lower(nameOf(v, p.to))} the ${cardName(p.card)}`;
@@ -746,12 +788,13 @@ function renderNotice(v) {
   box.textContent = '';
   if (g.phase === 'done' || g.phase === 'over') {
     const r = g.result;
-    const names = `${nameOf(v, r.order[0])} and ${lower(nameOf(v, (r.order[0] + 2) % 4))}`;
-    box.append(el('h3', '', `${names} ${g.phase === 'over' ? 'win the game' : 'take the hand'}`));
-    box.append(el('p', '', r.order.map((s, i) => `${nameOf(v, s)} ${PLACES[i]}`).join(', ')));
+    const names = sideOf(v, r.team);
+    const s1 = solo(v, r.team);
+    box.append(el('h3', '', `${names} ${g.phase === 'over' ? (s1 ? 'wins the game' : 'win the game') : s1 ? 'takes the hand' : 'take the hand'}`));
+    if (!duel()) box.append(el('p', '', r.order.map((s, i) => `${nameOf(v, s)} ${PLACES[i]}`).join(', ')));
     if (g.phase === 'done') {
-      if (r.reset !== r.team) box.append(el('p', '', r.to > r.from ? `Up ${r.to - r.from}, to level ${face(r.to)}.` : `Still at ${face(r.to)}. The partner has to finish better than last.`));
-      if (r.reset != null) box.append(el('p', '', `${nameOf(v, r.reset)} and ${lower(nameOf(v, r.reset + 2))} missed level ${face(g.top)} three times and go back to 2.`));
+      if (r.reset !== r.team) box.append(el('p', '', r.to > r.from ? `Up ${r.to - r.from}, to level ${face(r.to)}.` : `Still at ${face(r.to)}.${duel() ? '' : ' The partner has to finish better than last.'}`));
+      if (r.reset != null) box.append(el('p', '', `${sideOf(v, r.reset)} missed level ${face(g.top)} three times and ${solo(v, r.reset) ? 'goes' : 'go'} back to 2.`));
     }
     // The cards people were still holding.
     (g.left || []).forEach((cards, s) => {
@@ -782,16 +825,11 @@ function freshIds(g) {
   return ids;
 }
 
-function renderHand(v) {
-  const g = v.g;
-  const box = $('hand');
-  box.textContent = '';
-  const hand = playing() ? S.hand : [];
-  for (const id of S.selected) if (!hand.some((c) => c.id === id)) S.selected.delete(id);
-  if (!hand.length) { box.style.height = '0px'; return; }
+// Lays cards out in a box the way a hand is held: one column a rank, highest on the left.
+function layCards(box, hand, level, make) {
   const cols = [];
   for (const c of hand) {
-    const key = power(c.rank, g.level);
+    const key = power(c.rank, level);
     if (cols.length && cols[cols.length - 1].key === key) cols[cols.length - 1].cards.push(c);
     else cols.push({ key, cards: [c] });
   }
@@ -803,23 +841,52 @@ function renderHand(v) {
   const tallest = Math.max(...cols.map((c) => c.cards.length));
   box.style.setProperty('--cw', `${cw}px`);
   box.style.height = `${(tallest - 1) * down + cw * 1.4 + 14}px`;
+  cols.forEach((col, i) => {
+    col.cards.forEach((c, j) => {
+      const node = make(c);
+      node.style.left = `${left + i * step}px`;
+      node.style.top = `${12 + j * down}px`;
+      node.style.zIndex = String(j + 1);
+      box.append(node);
+    });
+  });
+}
+
+// 1v1: the two piles this player was dealt, to pick one from.
+function renderOffers(box, g) {
+  box.style.height = '';
+  S.piles.offers.forEach((cards, i) => {
+    const wrap = el('div', 'gd-offer');
+    const head = el('div', 'gd-offer-head');
+    head.append(el('b', '', `Hand ${i + 1}`), button('Play this hand', '', { primary: true, data: { pile: i } }));
+    const pile = el('div', 'gd-pile');
+    pile.setAttribute('aria-label', `Hand ${i + 1}`);
+    wrap.append(head, pile);
+    box.append(wrap);
+    layCards(pile, cards, g.level, (c) => cardEl(c, g.level));
+  });
+}
+
+function renderHand(v) {
+  const g = v.g;
+  const box = $('hand');
+  box.textContent = '';
+  if (iPick(g) && S.piles?.offers) { S.selected.clear(); renderOffers(box, g); return; }
+  const hand = playing() ? S.hand : [];
+  for (const id of S.selected) if (!hand.some((c) => c.id === id)) S.selected.delete(id);
+  if (!hand.length) { box.style.height = '0px'; return; }
   const allowed = iPay(g) ? new Set(payable(hand, g.level).map((c) => c.id))
     : iOwe(g) ? new Set(returnable(hand, g.level).map((c) => c.id)) : null;
   const fresh = freshIds(g);
-  cols.forEach((col, i) => {
-    col.cards.forEach((c, j) => {
-      const b = cardEl(c, g.level, 'button');
-      b.type = 'button';
-      b.dataset.card = c.id;
-      b.style.left = `${left + i * step}px`;
-      b.style.top = `${12 + j * down}px`;
-      b.style.zIndex = String(j + 1);
-      if (S.selected.has(c.id)) b.classList.add('sel');
-      if (fresh.has(c.id)) b.classList.add('fresh');
-      b.setAttribute('aria-pressed', String(S.selected.has(c.id)));
-      if (allowed && !allowed.has(c.id)) { b.classList.add('dim'); b.disabled = true; }
-      box.append(b);
-    });
+  layCards(box, hand, g.level, (c) => {
+    const b = cardEl(c, g.level, 'button');
+    b.type = 'button';
+    b.dataset.card = c.id;
+    if (S.selected.has(c.id)) b.classList.add('sel');
+    if (fresh.has(c.id)) b.classList.add('fresh');
+    b.setAttribute('aria-pressed', String(S.selected.has(c.id)));
+    if (allowed && !allowed.has(c.id)) { b.classList.add('dim'); b.disabled = true; }
+    return b;
   });
 }
 
@@ -836,6 +903,10 @@ function statusText(v) {
   const banked = g.banks && g.phase === 'play' && left !== null;
   const clock = left === null ? '' : ` · ${banked ? clockText(bankLeft(v, g.turn)) : `${left}s`}`;
   if (g.phase === 'over' || g.phase === 'done') return '';
+  if (g.phase === 'pick') {
+    if (iPick(g)) return `Pick the hand you want to play${clock}`;
+    return `Waiting for ${g.picking.map((s) => nameOf(v, s)).join(' and ')} to pick a hand${clock}`;
+  }
   if (g.phase === 'tribute') {
     if (iPay(g)) return `Pick which of your highest cards to pay as tribute${clock}`;
     return `Waiting for ${g.paying.map((s) => nameOf(v, s)).join(' and ')} to pick a tribute card${clock}`;
@@ -882,6 +953,9 @@ function renderControls(v) {
     box.append(button('Next hand', 'nextHand', { primary: true, key: 'Enter' }));
     return;
   }
+  if (g.phase === 'pick') return;
+  // 1v1: the pile this player let go can be looked at again at any time.
+  if (g.duel && S.piles?.passed) box.append(button('Hand I passed', 'openPile'));
   if (g.phase === 'tribute') {
     if (iPay(g)) box.append(button('Pay tribute', 'payTribute', { primary: true, disabled: S.selected.size !== 1, key: 'Enter' }));
     return;
@@ -926,7 +1000,7 @@ function sounds(v) {
     S.heard[s] = sig;
   });
   S.live = true;
-  const mine = myTurn(g) || iOwe(g);
+  const mine = myTurn(g) || iOwe(g) || iPay(g) || iPick(g);
   if (mine && !S.wasMyTurn) sfx('turn');
   S.wasMyTurn = mine;
   if ((g.phase === 'done' || g.phase === 'over') && S.heardResult !== g.handNo) {
@@ -967,6 +1041,8 @@ function prepass(v) {
 }
 
 function renderGame(v) {
+  // While this player picks a hand, the empty felt makes way so both piles fit on the screen.
+  $('tableView').classList.toggle('picking', iPick(v.g) && Boolean(S.piles?.offers));
   prepass(v);
   renderBar(v);
   renderSeats(v);
@@ -1022,6 +1098,21 @@ function togglePrepass() {
   renderControls(S.view);
 }
 
+function pickPile(i) {
+  const g = S.view?.g;
+  if (!g || !iPick(g) || S.pending) return;
+  act({ t: 'pick', pile: i });
+}
+
+function openPile() {
+  const g = S.view?.g;
+  if (!g || !S.piles?.passed) return;
+  const body = $('pileBody');
+  body.textContent = '';
+  for (const c of S.piles.passed) body.append(logCard(`${c.rank}${c.suit}`, g.level));
+  $('pileDlg').showModal();
+}
+
 function payTribute() {
   const g = S.view?.g;
   if (!g || !iPay(g) || S.selected.size !== 1 || S.pending) return;
@@ -1070,6 +1161,8 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'prepass') togglePrepass();
   else if (t.id === 'giveBack') giveBack();
   else if (t.id === 'payTribute') payTribute();
+  else if (t.dataset.pile) pickPile(Number(t.dataset.pile));
+  else if (t.id === 'openPile') openPile();
   else if (t.id === 'nextHand') act({ t: 'next' });
   else if (t.id === 'toLobby') act({ t: 'lobby' });
   else if (t.dataset.sit) act({ t: 'sit', seat: Number(t.dataset.sit) });
@@ -1102,6 +1195,7 @@ document.addEventListener('change', (e) => {
   if (t.id === 'cfgTimer' || t.id === 'setTimer') act({ t: 'cfg', cfg: { timer: Number(t.value) } });
   else if (t.id === 'cfgBank') act({ t: 'cfg', cfg: { bank: Number(t.value) } });
   else if (t.id === 'cfgTop') act({ t: 'cfg', cfg: { top: Number(t.value) } });
+  else if (t.id === 'cfgDuel') act({ t: 'cfg', cfg: { duel: t.checked } });
   else if (t.id === 'cfgTribute') act({ t: 'cfg', cfg: { tribute: t.checked } });
   else if (t.id === 'cfgLog' || t.id === 'setLog') act({ t: 'cfg', cfg: { log: t.checked } });
   else if (t.id === 'cfgBots') act({ t: 'cfg', cfg: { bots: t.checked } });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Guandan, sortHand, classify, beats, allMoves, returnable, payable, buildDeck, team, partner, nextSeat, power, isWild, RJ, BJ } from '../public/guandan-engine.js';
+import { Guandan, sortHand, classify, beats, allMoves, returnable, payable, buildDeck, team, partner, nextSeat, power, isWild, RJ, BJ, duelGain } from '../public/guandan-engine.js';
 import { chooseMove } from '../public/guandan-bot.js';
 
 const seeded = (seed) => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
@@ -203,6 +203,8 @@ test('tribute is refused when the payers hold both red jokers', () => {
   assert.equal(solo.turn, 1, 'first place leads');
   const pair = afterOrder([1, 3, 0, 2], (x) => placeRedJokers(x, [0, 2]));
   assert.ok(pair.tribute.refused, 'two losers hold one each');
+  assert.deepEqual(solo.tribute.holders, [2], 'the one who held both is named');
+  assert.deepEqual(pair.tribute.holders.sort(), [0, 2], 'one each names both');
   assert.equal(pair.turn, 1);
 });
 
@@ -370,4 +372,71 @@ test('winning their own top-level hand with the partner last is a miss too', () 
   g.checkEnd();
   assert.equal(g.phase, 'done');
   assert.deepEqual(g.fails, [1, 0]);
+});
+
+test('1v1: each player sees two piles of 27 and plays one, the other two are never seen', () => {
+  const g = new Guandan(seeded(21), { humans: [0, 1], duel: true });
+  assert.equal(g.phase, 'pick');
+  assert.deepEqual(g.offers.map((o) => o.map((p) => p.length)), [[27, 27], [27, 27]]);
+  const ids = new Set(g.offers.flat(2).map((c) => c.id));
+  assert.equal(ids.size, 108, 'the four piles are the whole deck');
+  assert.throws(() => g.choose(0, 2), /one of the two/);
+  assert.throws(() => g.play(0, [g.offers[0][0][0].id]), /turn/);
+  const want = g.offers[0][1].map((c) => c.id);
+  g.choose(0, 1);
+  assert.equal(g.phase, 'pick', 'still waiting on the other player');
+  assert.throws(() => g.choose(0, 0), /No hand/);
+  g.choose(1, 0);
+  assert.equal(g.phase, 'play');
+  assert.deepEqual(g.hands[0].map((c) => c.id), want);
+  assert.deepEqual(g.hands.map((h) => h.length), [27, 27, 0, 0]);
+  assert.deepEqual(g.passed.map((p) => p.length), [27, 27]);
+  assert.ok([0, 1].includes(g.turn));
+});
+
+test('1v1: computer players play whole games, and a hand is worth more the more cards the loser holds', () => {
+  assert.deepEqual([1, 4, 5, 9, 10, 26].map(duelGain), [1, 1, 2, 2, 3, 3]);
+  for (let seed = 1; seed <= 6; seed += 1) {
+    const g = new Guandan(seeded(seed * 13), { humans: [], duel: true, top: 6 });
+    let guard = 0;
+    while (g.phase !== 'over') {
+      assert.ok((guard += 1) < 20000, 'game should end');
+      if (g.phase === 'done') {
+        const r = g.result;
+        assert.deepEqual([...r.order].sort(), [0, 1]);
+        assert.equal(g.hands[r.order[0]].length, 0);
+        assert.equal(r.gain, duelGain(g.hands[r.order[1]].length));
+        g.deal();
+        assert.equal(g.phase, 'play', 'computer players pick, pay and hand back on their own');
+        continue;
+      }
+      assert.ok([0, 1].includes(g.turn));
+      const m = chooseMove(g, g.turn);
+      if (m) g.play(g.turn, m.cards.map((c) => c.id), m.type);
+      else g.pass(g.turn);
+    }
+    assert.ok(g.result.won);
+  }
+});
+
+test('1v1 tribute: the loser pays the winner after both have picked a hand', () => {
+  const g = new Guandan(seeded(5), { humans: [0, 1], duel: true });
+  g.choose(0, 0);
+  g.choose(1, 0);
+  g.last = { order: [1, 0], team: 1, gain: 1 };
+  g.levelTeam = 1;
+  g.deal();
+  assert.equal(g.phase, 'pick');
+  assert.equal(g.tribute, null, 'no tribute until the hands are picked');
+  g.choose(0, 0);
+  g.choose(1, 1);
+  assert.ok(['tribute', 'return', 'play'].includes(g.phase));
+  if (g.phase === 'tribute') g.payTribute(0, payable(g.hands[0], g.level)[0].id);
+  if (g.tribute.refused) { assert.deepEqual(g.tribute.holders, [0]); return; }
+  assert.equal(g.phase, 'return');
+  assert.deepEqual([g.tribute.pays[0].from, g.tribute.pays[0].to], [0, 1]);
+  g.giveBack(1, returnable(g.hands[1], g.level)[0].id);
+  assert.equal(g.phase, 'play');
+  assert.equal(g.turn, 0, 'the payer leads');
+  assert.deepEqual(g.hands.map((h) => h.length), [27, 27, 0, 0]);
 });

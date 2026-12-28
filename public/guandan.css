@@ -174,3 +174,14 @@ select.in { appearance: auto; }
 .gd-notice .gd-left b { color: var(--brass); font-weight: 600; }
 
 .act[aria-pressed="true"] { border-color: var(--brass); background: rgba(220,183,101,.16); color: var(--brass); }
+
+/* 1v1: the two hands to pick from, and the one let go */
+.gd-offer { margin: 0 0 16px; }
+.gd-offer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 4px; color: var(--brass); }
+.gd-pile { position: relative; }
+.pile-cards { line-height: 2.1; }
+/* Tally of hands */
+.side-list .tally-score { padding: 4px 0 10px; border-bottom: 1px solid var(--line); text-align: center; }
+.side-list .tally-row { padding: 8px 0; border-bottom: 1px solid var(--line); line-height: 1.45; }
+.gd-seat[hidden] { display: none; }
+.gd.picking .gd-rail { display: none; }

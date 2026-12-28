@@ -260,14 +260,32 @@ export function pickReturn(hand, level) {
   return returnable(hand, level).reduce((a, b) => (cost(b) < cost(a) ? b : a));
 }
 
+// How good a pile looks to a computer player picking one of two in a 1v1 game.
+export function pileStrength(cards, level) {
+  const count = new Map();
+  let score = 0;
+  for (const c of cards) {
+    count.set(c.rank, (count.get(c.rank) || 0) + 1);
+    score += c.rank >= BJ ? 6 : isWild(c, level) ? 6 : c.rank === level ? 3 : c.rank / 14;
+  }
+  for (const n of count.values()) if (n >= 4) score += 8 + (n - 4) * 4;
+  return score;
+}
+
+// Levels a 1v1 hand is worth, by the cards the loser is left holding.
+export const duelGain = (left) => (left >= 10 ? 3 : left >= 5 ? 2 : 1);
+
 // Hands a pair gets at its own top level before it is sent back to 2.
 export const TOP_TRIES = 3;
 
 export class Guandan {
   // humans: seats that pick their own tribute card and the card handed back (the rest do it themselves).
   // top: the level the game is played up to. tribute: whether losers pay tribute between hands.
-  constructor(rng = Math.random, { humans = [0, 1, 2, 3], top = ACE, tribute = true } = {}) {
+  // duel: 1v1. Seats 0 and 1 play. The deck is still cut into four piles of 27: each player
+  // looks at two of them and keeps one, so the other player's cards are among the 54 never seen.
+  constructor(rng = Math.random, { humans = [0, 1, 2, 3], top = ACE, tribute = true, duel = false } = {}) {
     this.rng = rng;
+    this.duel = duel;
     this.humans = humans;
     this.top = top;
     this.tributeOn = tribute;
@@ -293,7 +311,7 @@ export class Guandan {
   deal() {
     const deck = shuffle(buildDeck(), this.rng);
     if (this.levelTeam !== null) this.level = this.levels[this.levelTeam];
-    this.hands = [0, 1, 2, 3].map((s) => sortHand(deck.slice(s * HAND_SIZE, (s + 1) * HAND_SIZE), this.level));
+    const piles = [0, 1, 2, 3].map((s) => sortHand(deck.slice(s * HAND_SIZE, (s + 1) * HAND_SIZE), this.level));
     this.handNo += 1;
     this.finished = [];
     this.trick = null;
@@ -301,8 +319,46 @@ export class Guandan {
     this.passes = 0;
     this.tribute = null;
     this.result = null;
+    this.offers = null;
+    this.passed = null;
+    if (!this.duel) {
+      this.hands = piles;
+      this.begin();
+      return;
+    }
+    this.hands = [[], [], [], []];
+    this.offers = [[piles[0], piles[1]], [piles[2], piles[3]]];
+    this.passed = [null, null];
+    this.turn = null;
+    this.phase = 'pick';
+    for (const s of [0, 1]) {
+      if (this.humans.includes(s)) continue;
+      const [a, b] = this.offers[s];
+      this.choose(s, pileStrength(b, this.level) > pileStrength(a, this.level) ? 1 : 0);
+    }
+  }
+
+  // Seat still to pick one of its two piles (1v1).
+  choosing(seat) {
+    return this.phase === 'pick' && Boolean(this.offers?.[seat]);
+  }
+
+  choose(seat, i) {
+    if (!this.choosing(seat)) throw new Error('No hand to pick');
+    if (i !== 0 && i !== 1) throw new Error('Pick one of the two hands');
+    this.hands[seat] = this.offers[seat][i];
+    this.passed[seat] = this.offers[seat][1 - i];
+    this.offers[seat] = null;
+    if (this.offers.every((o) => !o)) {
+      this.offers = null;
+      this.begin();
+    }
+  }
+
+  // Everyone holds their cards: tribute first if the last hand calls for it, then play.
+  begin() {
     if (!this.last) {
-      this.turn = Math.floor(this.rng() * 4);
+      this.turn = Math.floor(this.rng() * (this.duel ? 2 : 4));
       this.phase = 'play';
     } else if (!this.tributeOn) {
       this.turn = this.last.order[0];
@@ -312,14 +368,20 @@ export class Guandan {
 
   // The losers of the last hand pay their highest card to the winners, who hand a small one back.
   startTribute() {
-    const [banker, second, third, dweller] = this.last.order;
-    const double = team(third) === team(dweller);
+    const o = this.last.order;
+    const banker = o[0];
+    const third = o[2];
+    const dweller = o[o.length - 1];
+    const double = o.length === 4 && team(third) === team(dweller);
     const payers = double ? [third, dweller] : [dweller];
     const t = { pays: [], refused: false, leader: null, payers, picks: {} };
     this.tribute = t;
-    const redJokers = payers.reduce((n, s) => n + this.hands[s].filter((c) => c.rank === RJ).length, 0);
+    const held = (s) => this.hands[s].filter((c) => c.rank === RJ).length;
+    const redJokers = payers.reduce((n, s) => n + held(s), 0);
     if (redJokers === 2) {
       t.refused = true;
+      // Who showed the red jokers: one payer with both, or the two with one each.
+      t.holders = payers.filter((s) => held(s) > 0);
       t.leader = banker;
       this.turn = banker;
       this.phase = 'play';
@@ -351,7 +413,9 @@ export class Guandan {
   settleTribute() {
     const t = this.tribute;
     if (t.payers.some((s) => !t.picks[s])) return;
-    const [banker, second, third, dweller] = this.last.order;
+    const o = this.last.order;
+    const [banker, second, third] = o;
+    const dweller = o[o.length - 1];
     const double = t.payers.length === 2;
     const top = (s) => t.picks[s];
     const pw = (c) => power(c.rank, this.level);
@@ -456,14 +520,25 @@ export class Guandan {
 
   checkEnd() {
     const f = this.finished;
-    const teamOut = f.length >= 2 && team(f[0]) === team(f[1]);
-    if (!teamOut && f.length < 3) return false;
-    const rest = [0, 1, 2, 3].filter((s) => !f.includes(s)).sort((a, b) => this.hands[a].length - this.hands[b].length);
-    const order = [...f, ...rest];
+    let order;
+    let place;
+    let gain;
+    if (this.duel) {
+      // 1v1: the hand ends when one player is out. The more cards the loser holds, the more it is worth.
+      if (!f.length) return false;
+      order = [f[0], 1 - f[0]];
+      place = 1;
+      gain = duelGain(this.hands[order[1]].length);
+    } else {
+      const teamOut = f.length >= 2 && team(f[0]) === team(f[1]);
+      if (!teamOut && f.length < 3) return false;
+      const rest = [0, 1, 2, 3].filter((s) => !f.includes(s)).sort((a, b) => this.hands[a].length - this.hands[b].length);
+      order = [...f, ...rest];
+      place = order.indexOf(partner(order[0]));
+      gain = place === 1 ? 3 : place === 2 ? 2 : 1;
+    }
     const banker = order[0];
     const t = team(banker);
-    const place = order.indexOf(partner(banker));
-    const gain = place === 1 ? 3 : place === 2 ? 2 : 1;
     const from = this.levels[t];
     // The game is won by winning a hand at the top level that was this team's own to play
     // (they took the hand before it), with the partner not last. Winning the other team's
