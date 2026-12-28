@@ -248,3 +248,20 @@ test('pausing mid-hand warns first and pauses once the hand is paid', () => {
   g.close();
   assert.equal(g.closed, true);
 });
+
+test('a table set to H17 has the dealer draw on soft 17', () => {
+  const play = (cfg) => {
+    const g = table(cfg);
+    rig(g, ['10', '6', '9', 'A', '4']);
+    g.bet('a', 10);
+    g.act('a', 'stand');
+    return g;
+  };
+  const s17 = play({});
+  assert.equal(s17.dealer.length, 2, 'stands on soft 17');
+  assert.equal(s17.player('a').lastNet, 10);
+  const h17 = play({ h17: true });
+  assert.deepEqual(h17.dealer.map((k) => k.rank), ['6', 'A', '4'], 'draws and makes 21');
+  assert.equal(h17.player('a').lastNet, -10);
+  assert.equal(h17.cfg.h17, true);
+});

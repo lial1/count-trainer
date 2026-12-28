@@ -110,6 +110,7 @@ function lobbyCreate() {
       </div>
       <label for="cSeats">Max players</label><select class="in" id="cSeats">${opt([1, 2, 3, 4, 5, 6], cfg.maxPlayers, (n) => `${n} player${n > 1 ? 's' : ''}`)}</select>
       <label class="check-row"><input type="checkbox" id="cSurr" ${cfg.surrender ? 'checked' : ''}> Late surrender</label>
+      <label class="check-row"><input type="checkbox" id="cH17" ${cfg.h17 ? 'checked' : ''}> Dealer hits soft 17</label>
       <button class="act primary" type="submit">Create game</button>
       <p class="err" id="createErr"></p>
     </form>`;
@@ -122,7 +123,7 @@ function createGame() {
     if (!name) throw new Error('Put in your name');
     cfg = cleanConfig({
       bankName: name, minBet: $('cMin').value, maxBet: $('cMax').value, stopLoss: $('cStop').value,
-      decks: $('cDecks').value, pen: $('cPen').value, surrender: $('cSurr').checked, maxPlayers: $('cSeats').value,
+      decks: $('cDecks').value, pen: $('cPen').value, surrender: $('cSurr').checked, h17: $('cH17').checked, maxPlayers: $('cSeats').value,
     });
   } catch (e) { $('createErr').textContent = e.message; return; }
   store.set('tc-last-cfg', cfg);
@@ -495,7 +496,7 @@ function renderFelt(v) {
   const ticks = Array.from({ length: v.decks - 1 }, (_, i) =>
     `<div class="tray-tick" style="bottom:${((i + 1) / v.decks) * 100}%"></div>`).join('');
   $('tray').innerHTML = `<div class="tray-box"><div class="tray-fill" style="height:${Math.min(100, (v.discarded / total) * 100)}%"></div>${ticks}</div><span>Discards</span>`;
-  $('shoe').innerHTML = `${v.decks} deck shoe<br><span style="font:500 12px var(--sans);opacity:.8">Bets ${money(v.cfg.minBet)} to ${money(v.cfg.maxBet)}</span>`;
+  $('shoe').innerHTML = `${v.decks} deck shoe<br><span style="font:500 12px var(--sans);opacity:.8">Bets ${money(v.cfg.minBet)} to ${money(v.cfg.maxBet)}<br>Dealer ${v.cfg.h17 ? 'hits soft 17' : 'stands on 17'}</span>`;
   roundSounds(v);
   tableNotice(v);
   fitSeats();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-28
+- Blackjack H17 (asked in the group chat): "Dealer hits soft 17" is a setting in the trainer (Settings, off by default, locked mid round) and a checkbox when creating a Home game table, shown under the shoe for everyone. `dealerDraws()` in engine.js is the one dealer rule both use.
+- Trainer with H17 on: basic strategy changes in three plays (double 11 v A, double soft 18 v 2, double soft 19 v 6), plus with surrender on give up 15 v A, 17 v A and 8,8 v A. Four indexes move (11 v A to -1, 10 v A to +3, 12 v 6 to -3, surrender 15 v A to -1): `deviations(h17)`. The drill and the Learn sheet follow the setting. Measured with `node scripts/index-check.mjs 600000 6 h17`: 11 v A -0.5, 10 v A 2.6, 12 v 6 -3.9, 15 v A -1.4. The one strategy table is still used for every deck count, as before.
+
 ## 2026-12-27
 - Guandan fix: a guest could not hand a tribute card back ("Give back a card that is 10 or lower" every time). Since the 12/24 re-send change a guest's move carries its own `id`, and that overwrote the card's `id` in the `give` message, so only the host's own give worked (which is why it worked against computer players). The card now travels as `card` for `give` and `pay`.
 - Guandan (Austin, group chat): a pair that plays its own top-level hand and does not win the game has missed it; the third miss sends them back to 2 and the count starts over. Winning the hand with the partner last counts as a miss. The pair's chip shows "missed 1 of 3" at the top level, and the hand result and the log say when a pair is sent back. `TOP_TRIES` in guandan-engine.js. Applies to whatever top level the host set, not only ace.

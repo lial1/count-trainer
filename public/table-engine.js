@@ -1,8 +1,8 @@
 // Multi-seat blackjack for a home game. The host's browser runs this and is the bank.
-// Same table rules as the trainer: S17, 3:2, double any two, DAS, split to 4, split aces one card,
+// Same table rules as the trainer: S17 (or H17 when the bank picks it), 3:2, double any two, DAS, split to 4, split aces one card,
 // dealer peeks. Money is in dollars. Bets come out of a player's stack when placed.
 
-import { buildShoe, handValue, cardValue } from './engine.js';
+import { buildShoe, handValue, cardValue, dealerDraws } from './engine.js';
 
 const MAX_HANDS = 4;
 export const MAX_SEATS = 6;
@@ -22,7 +22,7 @@ function wholeDollars(n, what) {
   return v;
 }
 
-export const DEFAULTS = { bankName: 'Bank', decks: 6, pen: 0.75, minBet: 5, maxBet: 100, stopLoss: 500, surrender: false, maxPlayers: 4 };
+export const DEFAULTS = { bankName: 'Bank', decks: 6, pen: 0.75, minBet: 5, maxBet: 100, stopLoss: 500, surrender: false, h17: false, maxPlayers: 4 };
 
 export function cleanConfig(c = {}) {
   const cfg = { ...DEFAULTS, ...c };
@@ -34,6 +34,7 @@ export function cleanConfig(c = {}) {
   if (cfg.maxBet < cfg.minBet) throw new Error('Max bet has to be at least the min bet');
   cfg.stopLoss = wholeDollars(cfg.stopLoss, 'Stop loss');
   cfg.surrender = Boolean(cfg.surrender);
+  cfg.h17 = Boolean(cfg.h17);
   cfg.maxPlayers = Math.min(MAX_SEATS, Math.max(1, Math.round(Number(cfg.maxPlayers)) || 4));
   return cfg;
 }
@@ -417,7 +418,7 @@ export class TableGame {
     const live = this.players.some((p) => p.hands.some((h) =>
       !h.surrendered && (h.down || handValue(h.cards).total <= 21) && !this.isBlackjack(h)));
     if (live && !dealerBJ) {
-      while (handValue(this.dealer).total < 17) this.dealer.push(this.draw());
+      while (dealerDraws(this.dealer, this.cfg.h17)) this.dealer.push(this.draw());
     }
     // Like a real table: the dealer finishes first, then whoever doubled peels their card.
     if (this.players.some((p) => p.hands.some((h) => h.down))) {

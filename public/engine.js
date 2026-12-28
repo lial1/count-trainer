@@ -1,5 +1,5 @@
 // Blackjack + Hi-Lo engine. No DOM here, so tests and the simulator run the same code as the app.
-// Table rules: dealer stands on all 17s, 3:2 blackjack, double any two, double after split,
+// Table rules: dealer stands on all 17s (or hits soft 17 with the H17 setting), 3:2 blackjack, double any two, double after split,
 // split to 4 hands, split aces get one card, dealer peeks. Late surrender is optional.
 
 export const RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
@@ -47,20 +47,22 @@ export function buildShoe(decks, rng = Math.random) {
 
 /* ---------- basic strategy ---------- */
 
-function hardAction(t, up) {
+function hardAction(t, up, h17) {
   if (t <= 8) return 'hit';
   if (t === 9) return up >= 3 && up <= 6 ? 'double' : 'hit';
   if (t === 10) return up <= 9 ? 'double' : 'hit';
-  if (t === 11) return up <= 10 ? 'double' : 'hit';
+  if (t === 11) return up <= 10 || h17 ? 'double' : 'hit';
   if (t === 12) return up >= 4 && up <= 6 ? 'stand' : 'hit';
   if (t <= 16) return up <= 6 ? 'stand' : 'hit';
   return 'stand';
 }
 
-function softAction(t, up) {
+// h17 = the dealer hits soft 17. It changes a handful of plays, marked below.
+function softAction(t, up, h17) {
+  if (t === 19 && h17 && up === 6) return 'double-or-stand';
   if (t >= 19) return 'stand';
   if (t === 18) {
-    if (up >= 3 && up <= 6) return 'double-or-stand';
+    if (up >= (h17 ? 2 : 3) && up <= 6) return 'double-or-stand';
     return up <= 8 ? 'stand' : 'hit';
   }
   if (t === 17) return up >= 3 && up <= 6 ? 'double' : 'hit';
@@ -80,19 +82,22 @@ export function pairSplits(v, up) {
 }
 
 export function basicAction(ctx) {
-  const { total, soft, pairValue, up, canDouble, canSplit, canSurrender } = ctx;
+  const { total, soft, pairValue, up, canDouble, canSplit, canSurrender, h17 = false } = ctx;
+  // Against an ace that hits soft 17, a pair of 8s is given up rather than split.
+  if (h17 && canSurrender && pairValue === 8 && up === 11) return 'surrender';
   if (canSplit && pairSplits(pairValue, up)) return 'split';
   if (canSurrender && !soft) {
     if (total === 16 && up >= 9) return 'surrender';
     if (total === 15 && up === 10) return 'surrender';
+    if (h17 && up === 11 && (total === 15 || total === 17)) return 'surrender';
   }
-  const a = soft ? softAction(total, up) : hardAction(total, up);
+  const a = soft ? softAction(total, up, h17) : hardAction(total, up, h17);
   if (a === 'double-or-stand') return canDouble ? 'double' : 'stand';
   if (a === 'double') return canDouble ? 'double' : 'hit';
   return a;
 }
 
-/* ---------- deviations: Illustrious 18 and Fab 4, Hi-Lo, S17 ---------- */
+/* ---------- deviations: Illustrious 18 and Fab 4, Hi-Lo. S17 first, the H17 changes after ---------- */
 
 const WHY = {
   stiffHigh:
@@ -103,6 +108,8 @@ const WHY = {
     'Extra tens make your one double card stronger and the dealer weaker, so a hand that is normally only worth hitting becomes worth twice the money.',
   splitTens:
     'This is the rarest play in the set. At this count the dealer busts so often that two hands starting on a 10 earn more than one 20.',
+  doubleLow:
+    'Doubling here is the normal play, but few tens are left. Your one double card is weaker and the ace makes a hand more often, so you only hit.',
   surrender:
     'Tens hurt this hand twice: you bust more if you hit and the dealer makes a hand more if you stand. Past the index, losing half a bet is cheaper than playing on.',
 };
@@ -142,17 +149,27 @@ export const DEVIATIONS = [
   rule('surrender', 15, 11, 1, 'surrender', null, WHY.surrender),
 ];
 
+// When the dealer hits soft 17, four indexes move. Everything else is the same list.
+const H17_INDEX = { 'play-11-11': -1, 'play-10-11': 3, 'play-12-6': -3, 'surrender-15-11': -1 };
+export const DEVIATIONS_H17 = DEVIATIONS.map((r) => {
+  if (!(r.id in H17_INDEX)) return r;
+  return { ...r, index: H17_INDEX[r.id], why: r.id === 'play-11-11' ? WHY.doubleLow : r.why };
+});
+export const deviations = (h17 = false) => (h17 ? DEVIATIONS_H17 : DEVIATIONS);
+
 export const INSURANCE_INDEX = 3;
 
 export function findRule(ctx) {
-  const { total, soft, pairValue, up, canDouble, canSplit, canSurrender } = ctx;
+  const { total, soft, pairValue, up, canDouble, canSplit, canSurrender, h17 = false } = ctx;
+  const list = deviations(h17);
   if (canSplit && pairValue) {
-    if (pairValue === 10) return DEVIATIONS.find((r) => r.group === 'pair' && r.up === up) ?? null;
+    if (pairValue === 10) return list.find((r) => r.group === 'pair' && r.up === up) ?? null;
     if (pairSplits(pairValue, up)) return null;
+    if (basicAction(ctx) === 'surrender') return null;
   }
   if (soft) return null;
   const match = (group) =>
-    DEVIATIONS.find((r) => r.group === group && r.total === total && r.up === up);
+    list.find((r) => r.group === group && r.total === total && r.up === up);
   if (canSurrender) {
     const s = match('surrender');
     if (s) return s;
@@ -183,10 +200,17 @@ export function recommendedBet(tc) {
   return 1;
 }
 
+// The dealer draws to 17. With h17 a soft 17 draws again, otherwise every 17 stands.
+export function dealerDraws(cards, h17 = false) {
+  const { total, soft } = handValue(cards);
+  return total < 17 || (h17 && total === 17 && soft);
+}
+
 /* ---------- game ---------- */
 
 export class Game {
-  constructor({ deckMode = 'random', penMode = 'random', surrender = false, rng = Math.random } = {}) {
+  constructor({ deckMode = 'random', penMode = 'random', surrender = false, h17 = false, rng = Math.random } = {}) {
+    this.h17 = h17;
     this.deckMode = deckMode;
     this.penMode = penMode;
     this.surrender = surrender;
@@ -336,6 +360,7 @@ export class Game {
       canDouble: two && !hand.fromAces,
       canSplit: Boolean(pairValue) && this.hands.length < MAX_HANDS && !hand.fromAces,
       canSurrender: this.surrender && two && this.hands.length === 1 && !hand.fromSplit,
+      h17: this.h17,
     };
   }
 
@@ -432,8 +457,7 @@ export class Game {
       (h) => !h.surrendered && handValue(h.cards).total <= 21 && !this.isBlackjack(h),
     );
     if (live && !dealerBJ) {
-      // Stands on all 17s, soft 17 included.
-      while (handValue(this.dealer).total < 17) this.dealer.push(this.draw());
+      while (dealerDraws(this.dealer, this.h17)) this.dealer.push(this.draw());
     }
     const dealerTotal = handValue(this.dealer).total;
     let net = 0;
@@ -593,7 +617,7 @@ function hardSplits(total) {
   return out;
 }
 
-function drillContext(rule, surrender) {
+function drillContext(rule, surrender, h17 = false) {
   const pair = rule.group === 'pair';
   return {
     total: rule.total,
@@ -603,12 +627,13 @@ function drillContext(rule, surrender) {
     canDouble: true,
     canSplit: pair,
     canSurrender: surrender,
+    h17,
   };
 }
 
 // Every spot the drill can ask about with these rules: the deviations that really apply, plus insurance.
-export function drillSpots({ surrender = false } = {}) {
-  const spots = DEVIATIONS.filter((r) => findRule(drillContext(r, surrender)) === r)
+export function drillSpots({ surrender = false, h17 = false } = {}) {
+  const spots = deviations(h17).filter((r) => findRule(drillContext(r, surrender, h17)) === r)
     .map((r) => ({ id: r.id, rule: r, index: r.index }));
   return [...spots, { id: 'insurance', rule: null, index: INSURANCE_INDEX }];
 }
@@ -617,8 +642,8 @@ export const spotName = (s) => (s.rule ? ruleName(s.rule) : 'Insurance');
 
 // A scenario near one index: a hand, a dealer upcard, and a count that is clearly on one side of it.
 // `weight(spot)` lets the app lean toward spots you keep missing.
-export function makeDrill({ surrender = false, rng = Math.random, weight = () => 1 } = {}) {
-  const spots = drillSpots({ surrender });
+export function makeDrill({ surrender = false, h17 = false, rng = Math.random, weight = () => 1 } = {}) {
+  const spots = drillSpots({ surrender, h17 });
   const weights = spots.map((s) => Math.max(0.01, weight(s)));
   let roll = rng() * weights.reduce((a, b) => a + b, 0);
   let spot = spots[spots.length - 1];
@@ -651,7 +676,7 @@ export function makeDrill({ surrender = false, rng = Math.random, weight = () =>
   }
 
   const r = spot.rule;
-  const ctx = drillContext(r, surrender);
+  const ctx = drillContext(r, surrender, h17);
   const [x, y] = r.group === 'pair' ? [10, 10] : pick(hardSplits(r.total), rng);
   const rec = recommend(ctx, tc);
   const options = ['hit', 'stand', 'double', ...(ctx.canSplit ? ['split'] : []), ...(surrender ? ['surrender'] : [])];

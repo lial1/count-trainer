@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, buildShoe, hiLo, handValue, basicAction, recommend, recommendedBet, DEVIATIONS, explain } from '../public/engine.js';
+import { Game, buildShoe, hiLo, handValue, basicAction, recommend, recommendedBet, DEVIATIONS, explain, deviations, drillSpots, dealerDraws } from '../public/engine.js';
 
 const ctx = (o) => ({ soft: false, pairValue: null, canDouble: true, canSplit: false, canSurrender: false, ...o });
 const c = (rank) => ({ id: Math.random(), rank, suit: 'spades' });
@@ -225,4 +225,60 @@ test('changing penetration moves the cut card in the current shoe', () => {
   g.setPenetration(0.5);
   assert.equal(g.cutRemaining, 156);
   assert.equal(g.decks, 6);
+});
+
+test('with H17 the dealer draws to a soft 17 and stands on a hard one', () => {
+  const g = new Game({ deckMode: 6, h17: true });
+  rig(g, ['10', '6', '9', 'A', '5']);
+  g.deal(1);
+  g.act('stand');
+  assert.deepEqual(g.dealer.map((k) => k.rank), ['6', 'A', '5', '7'], 'soft 17 took a card, made hard 12, and drew again to 19');
+  assert.equal(dealerDraws([c('10'), c('7')], true), false);
+  assert.equal(dealerDraws([c('A'), c('6')], true), true);
+  assert.equal(dealerDraws([c('A'), c('6')], false), false);
+  assert.equal(dealerDraws([c('A'), c('7')], true), false, 'soft 18 stands');
+});
+
+test('H17 basic strategy: the plays that change, and only those', () => {
+  const h = (o) => basicAction(ctx({ ...o, h17: true }));
+  const s = (o) => basicAction(ctx(o));
+  assert.equal(s({ total: 11, up: 11 }), 'hit');
+  assert.equal(h({ total: 11, up: 11 }), 'double');
+  assert.equal(s({ total: 18, soft: true, up: 2 }), 'stand');
+  assert.equal(h({ total: 18, soft: true, up: 2 }), 'double');
+  assert.equal(h({ total: 18, soft: true, up: 2, canDouble: false }), 'stand');
+  assert.equal(s({ total: 19, soft: true, up: 6 }), 'stand');
+  assert.equal(h({ total: 19, soft: true, up: 6 }), 'double');
+  assert.equal(h({ total: 19, soft: true, up: 5 }), 'stand');
+  assert.equal(h({ total: 15, up: 11, canSurrender: true }), 'surrender');
+  assert.equal(s({ total: 15, up: 11, canSurrender: true }), 'hit');
+  assert.equal(h({ total: 17, up: 11, canSurrender: true }), 'surrender');
+  assert.equal(h({ total: 17, up: 11 }), 'stand');
+  assert.equal(h({ total: 16, pairValue: 8, canSplit: true, up: 11, canSurrender: true }), 'surrender');
+  assert.equal(h({ total: 16, pairValue: 8, canSplit: true, up: 11 }), 'split');
+  let diff = 0;
+  for (let up = 2; up <= 11; up += 1) {
+    for (let total = 5; total <= 20; total += 1) {
+      for (const soft of [false, true]) {
+        if (soft && total < 13) continue;
+        if (h({ total, soft, up }) !== s({ total, soft, up })) diff += 1;
+      }
+    }
+  }
+  assert.equal(diff, 3, 'without surrender: 11 v A, soft 18 v 2, soft 19 v 6');
+});
+
+test('H17 moves four indexes and keeps the rest', () => {
+  const h = deviations(true);
+  const moved = h.filter((r, i) => r.index !== DEVIATIONS[i].index).map((r) => [r.id, r.index]);
+  assert.deepEqual(moved, [['play-11-11', -1], ['play-10-11', 3], ['play-12-6', -3], ['surrender-15-11', -1]]);
+  assert.equal(deviations(false), DEVIATIONS);
+  const at = (o, tc) => recommend(ctx({ ...o, h17: true }), tc);
+  assert.equal(at({ total: 11, up: 11 }, 0).action, 'double');
+  assert.equal(at({ total: 11, up: 11 }, -2).action, 'hit');
+  assert.equal(at({ total: 12, up: 6 }, -2).action, 'stand');
+  assert.equal(recommend(ctx({ total: 12, up: 6 }), -2).action, 'hit', 'S17 hits it at -2');
+  assert.equal(at({ total: 15, up: 11, canSurrender: true }, 0).action, 'surrender');
+  assert.equal(at({ total: 15, up: 11, canSurrender: true }, -2).action, 'hit');
+  assert.equal(drillSpots({ surrender: true, h17: true }).length, drillSpots({ surrender: true }).length);
 });

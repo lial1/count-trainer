@@ -1,5 +1,5 @@
 import {
-  Game, BETS, DEVIATIONS, INSURANCE_INDEX, DECK_POOL, MARGIN,
+  Game, BETS, deviations, INSURANCE_INDEX, DECK_POOL, MARGIN,
   explain, explainBet, handValue, ruleName, signed, upLabel, makeDrill, gradeDrill,
 } from './engine.js';
 
@@ -16,7 +16,7 @@ function load() {
   try { return JSON.parse(localStorage.getItem(STORE)) ?? {}; } catch { return {}; }
 }
 const saved = load();
-const settings = { deckMode: 'random', penMode: 'random', surrender: false, every: 3, showCount: false, drillTrue: false, ...saved.settings };
+const settings = { deckMode: 'random', penMode: 'random', surrender: false, h17: false, every: 3, showCount: false, drillTrue: false, ...saved.settings };
 const drillStats = { ...saved.drill }; // spot id -> [right, asked]
 const stats = { ...blankStats(), ...saved.stats };
 let shoeStats = blankStats();
@@ -25,7 +25,7 @@ function save() {
   try { localStorage.setItem(STORE, JSON.stringify({ settings, stats, drill: drillStats })); } catch { /* private window */ }
 }
 
-const game = new Game({ deckMode: settings.deckMode, penMode: settings.penMode, surrender: settings.surrender });
+const game = new Game({ deckMode: settings.deckMode, penMode: settings.penMode, surrender: settings.surrender, h17: settings.h17 });
 const ui = { bet: 1, checkDue: false, sinceCheck: 0, guess: 0, busy: false, feed: [], shown: new Set(), flipped: new Set(), late: 0 };
 
 function bump(key, ok) {
@@ -301,7 +301,7 @@ function drillWeight(spot) {
 }
 
 function nextDrill() {
-  drill.cur = makeDrill({ surrender: settings.surrender, weight: drillWeight });
+  drill.cur = makeDrill({ surrender: settings.surrender, h17: settings.h17, weight: drillWeight });
   drill.picked = null;
   drill.result = null;
   drill.fresh = true;
@@ -327,7 +327,7 @@ function weakest() {
     .sort((a, b) => (a[1][0] / a[1][1]) - (b[1][0] / b[1][1]))
     .slice(0, 3)
     .map(([id, [ok, n]]) => {
-      const r = DEVIATIONS.find((x) => x.id === id);
+      const r = deviations(settings.h17).find((x) => x.id === id);
       return `${r ? ruleName(r) : 'Insurance'} (${ok} of ${n})`;
     });
 }
@@ -378,8 +378,9 @@ function openDrill() {
 function renderLearn() {
   const row = (r) => `<tr><td>${ruleName(r)}</td><td>${r.above}</td><td>${signed(r.index)} or higher</td><td>${r.below ?? 'play on'}</td></tr>`;
   const head = '<tr><th>Hand</th><th>Play</th><th>When true count is</th><th>Otherwise</th></tr>';
-  const plays = DEVIATIONS.filter((r) => r.group !== 'surrender');
-  const fab = DEVIATIONS.filter((r) => r.group === 'surrender');
+  const list = deviations(settings.h17);
+  const plays = list.filter((r) => r.group !== 'surrender');
+  const fab = list.filter((r) => r.group === 'surrender');
   $('learnBody').innerHTML = `
     <h3>1. Keep the running count</h3>
     <p>Add each card's value as you see it. Every shuffle starts at 0.</p>
@@ -403,7 +404,8 @@ function renderLearn() {
     <div class="scroll"><table>${head}${fab.map(row).join('')}</table></div>
 
     <h3>Table rules</h3>
-    <p>Dealer stands on all 17s, blackjack pays 3 to 2, double any two cards, double after split, split to 4 hands, split aces get one card, dealer peeks for blackjack. Shoes are ${DECK_POOL.join(', ').replace(/, (\d)$/, ' or $1')} decks and the cut card falls ${settings.penMode === 'random' ? '70 to 80%' : `${Math.round(settings.penMode * 100)}%`} of the way in.</p>
+    ${settings.h17 ? '<p>With the dealer hitting soft 17, four indexes above are different (11, 10 and 15 against an ace, 12 against a 6) and so are a few basic plays: double 11 against an ace, double soft 18 against a 2 and soft 19 against a 6, and with surrender on give up 15, 17 and a pair of 8s against an ace.</p>' : ''}
+    <p>Dealer ${settings.h17 ? 'hits soft 17' : 'stands on all 17s'} (a setting), blackjack pays 3 to 2, double any two cards, double after split, split to 4 hands, split aces get one card, dealer peeks for blackjack. Shoes are ${DECK_POOL.join(', ').replace(/, (\d)$/, ' or $1')} decks and the cut card falls ${settings.penMode === 'random' ? '70 to 80%' : `${Math.round(settings.penMode * 100)}%`} of the way in.</p>
     <p>Keys: H hit, S stand, D double, P split, R surrender, Y and N for insurance, Enter to deal.</p>`;
 }
 
@@ -420,6 +422,7 @@ function renderSettings() {
     <label class="field">Deck penetration<select id="setPen">${penOptions}</select></label>
     <label class="field">Count check<select id="setEvery">${everyOptions}</select></label>
     <label class="field">Late surrender<input type="checkbox" id="setSurrender" ${settings.surrender ? 'checked' : ''}></label>
+    <label class="field">Dealer hits soft 17<input type="checkbox" id="setH17" ${settings.h17 ? 'checked' : ''} ${midRound ? 'disabled' : ''}></label>
     <div class="row-actions">
       <button class="ghost" id="shuffleNow" ${midRound ? 'disabled' : ''}>Shuffle now</button>
       <button class="ghost" id="resetStats">Reset scores</button>
@@ -478,6 +481,7 @@ document.addEventListener('change', (e) => {
   }
   else if (id === 'setEvery') settings.every = Number(value);
   else if (id === 'setSurrender') { settings.surrender = checked; renderControls(); }
+  else if (id === 'setH17') { settings.h17 = checked; game.h17 = checked; if (drill.cur) nextDrill(); }
   else if (id === 'setDrillTrue') { settings.drillTrue = checked; save(); renderDrill(); return; }
   else return;
   save();

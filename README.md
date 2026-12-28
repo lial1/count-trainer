@@ -8,7 +8,7 @@ Live: https://count-trainer-six.vercel.app
 - Deals a real shoe and checks your count when asked.
 - Bet ramp tied to the true count.
 - Deviation drill that quizzes index plays and repeats the ones you miss.
-- Rules: dealer stands on soft 17, double after split, blackjack pays 3:2.
+- Rules: dealer stands on soft 17 (hits soft 17 is a setting in the trainer and when creating a table), double after split, blackjack pays 3:2.
 
 ## Also in here
 - Home game (`/play`): private online blackjack with friends, one of you is the bank.

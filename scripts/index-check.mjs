@@ -2,10 +2,13 @@
 // For each rule: build shoes with a wide spread of true counts, play both options on the SAME
 // upcoming cards, then fit EV(above) - EV(below) against true count. The zero crossing is the index.
 // Follow-up decisions use basic strategy. Dealer blackjack is excluded (dealer peeks), no resplits.
-import { DEVIATIONS, basicAction, INSURANCE_INDEX } from '../public/engine.js';
+import { deviations, basicAction, INSURANCE_INDEX } from '../public/engine.js';
 
 const TRIALS = Number(process.argv[2] ?? 1500000);
 const DECKS = (process.argv[3] ?? '2,6,8').split(',').map(Number);
+// Pass h17 as the third argument to check the list for a dealer who hits soft 17.
+const H17 = process.argv[4] === 'h17';
+const DEVIATIONS = deviations(H17);
 const val = (i) => i; // card values 2..11 (11 = ace), counts indexed by value
 const hi = (v) => (v <= 6 ? 1 : v <= 9 ? 0 : -1);
 
@@ -35,7 +38,7 @@ function score(cards) {
 
 const ctxOf = (cards, up, canDouble) => {
   const { total, soft } = score(cards);
-  return { total, soft, pairValue: null, up, canDouble, canSplit: false, canSurrender: false };
+  return { total, soft, pairValue: null, up, canDouble, canSplit: false, canSurrender: false, h17: H17 };
 };
 
 // seq is the fixed upcoming card order; pos is a shared cursor object.
@@ -53,7 +56,11 @@ function playOut(cards, up, seq, pos, canDouble) {
 
 function dealerPlay(up, hole, seq, pos) {
   const d = [up, hole];
-  while (score(d).total < 17) d.push(seq[pos.i++]);
+  for (;;) {
+    const s = score(d);
+    if (s.total > 17 || (s.total === 17 && !(H17 && s.soft))) break;
+    d.push(seq[pos.i++]);
+  }
   return score(d).total;
 }
 
