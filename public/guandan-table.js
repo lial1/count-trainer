@@ -216,6 +216,7 @@ export class GuandanTable {
       if (!g.active(seat)) this.note({ k: 'out', name: this.nameAt(seat), place: g.finished.indexOf(seat) });
       const r = g.result;
       if (r) this.note({ k: 'result', names: r.order.map((s) => this.nameAt(s)), pair: [r.order[0], (r.order[0] + 2) % 4].map((s) => this.nameAt(s)), from: r.from, to: r.to, won: r.won });
+      if (r && r.reset !== null) this.note({ k: 'reset', names: [r.reset, r.reset + 2].map((s) => this.nameAt(s)) });
       if (r) for (const s of [0, 1, 2, 3]) if (g.hands[s].length) this.note({ k: 'left', name: this.nameAt(s), cards: g.hands[s].map(code).join(' ') });
     } else if (msg.t === 'pass') {
       g.pass(seat);
@@ -311,6 +312,7 @@ export class GuandanTable {
         level: g.level,
         levels: g.levels,
         levelTeam: g.levelTeam,
+        fails: g.fails || [0, 0],
         top: g.top,
         turn: g.turn,
         shown: g.shown,

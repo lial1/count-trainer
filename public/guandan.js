@@ -523,7 +523,8 @@ function logLine(e, level) {
     p.className = 'note';
     const gain = e.won ? '' : e.to > e.from ? ` Up ${e.to - e.from}, to level ${face(e.to)}.` : ` Still at ${face(e.to)}.`;
     p.append(`${e.pair.join(' and ')} ${e.won ? 'win the game.' : 'take the hand.'}${gain} ${e.names.map((n, i) => `${n} ${PLACES[i]}`).join(', ')}.`);
-  } else return null;
+  } else if (e.k === 'reset') { p.className = 'note'; p.append(`${e.names.join(' and ')} missed their top level three times and go back to 2.`); }
+  else return null;
   return p;
 }
 
@@ -669,7 +670,9 @@ function renderBar(v) {
   chip(`Wild <b>${face(g.level)}</b><span class="heart">♥</span>`);
   const mine = me() % 2;
   for (const t of [mine, 1 - mine]) {
-    chip(`${esc(nameOf(v, t))} + ${esc(nameOf(v, t + 2))} <b>${face(g.levels[t])}</b>`, g.levelTeam === t);
+    // At the top level, the hands already missed there show next to it.
+    const tries = g.levels[t] === g.top && g.fails?.[t] ? ` · missed ${g.fails[t]} of 3` : '';
+    chip(`${esc(nameOf(v, t))} + ${esc(nameOf(v, t + 2))} <b>${face(g.levels[t])}</b>${tries}`, g.levelTeam === t);
   }
   const names = watchers(v);
   if (names.length) chip(`Watching <b>${esc(names.join(', '))}</b>`);
@@ -747,7 +750,8 @@ function renderNotice(v) {
     box.append(el('h3', '', `${names} ${g.phase === 'over' ? 'win the game' : 'take the hand'}`));
     box.append(el('p', '', r.order.map((s, i) => `${nameOf(v, s)} ${PLACES[i]}`).join(', ')));
     if (g.phase === 'done') {
-      box.append(el('p', '', r.to > r.from ? `Up ${r.to - r.from}, to level ${face(r.to)}.` : `Still at ${face(r.to)}. The partner has to finish better than last.`));
+      if (r.reset !== r.team) box.append(el('p', '', r.to > r.from ? `Up ${r.to - r.from}, to level ${face(r.to)}.` : `Still at ${face(r.to)}. The partner has to finish better than last.`));
+      if (r.reset != null) box.append(el('p', '', `${nameOf(v, r.reset)} and ${lower(nameOf(v, r.reset + 2))} missed level ${face(g.top)} three times and go back to 2.`));
     }
     // The cards people were still holding.
     (g.left || []).forEach((cards, s) => {

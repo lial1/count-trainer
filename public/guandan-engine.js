@@ -260,6 +260,9 @@ export function pickReturn(hand, level) {
   return returnable(hand, level).reduce((a, b) => (cost(b) < cost(a) ? b : a));
 }
 
+// Hands a pair gets at its own top level before it is sent back to 2.
+export const TOP_TRIES = 3;
+
 export class Guandan {
   // humans: seats that pick their own tribute card and the card handed back (the rest do it themselves).
   // top: the level the game is played up to. tribute: whether losers pay tribute between hands.
@@ -468,8 +471,21 @@ export class Guandan {
     const own = this.levelTeam === null || this.levelTeam === t;
     const won = from === this.top && this.level === this.top && own && place !== 3;
     if (!won) this.levels[t] = Math.min(this.top, from + gain);
+    // A pair that plays its own top-level hand and does not win the game has failed it.
+    // The third failure sends them back to 2.
+    const d = this.levelTeam;
+    this.fails ||= [0, 0];
+    let reset = null;
+    if (!won && d !== null && this.level === this.top && this.levels[d] === this.top) {
+      this.fails[d] += 1;
+      if (this.fails[d] >= TOP_TRIES) {
+        this.levels[d] = 2;
+        this.fails[d] = 0;
+        reset = d;
+      }
+    }
     this.levelTeam = t;
-    this.last = { order, team: t, gain, from, to: this.levels[t], won };
+    this.last = { order, team: t, gain, from, to: this.levels[t], won, reset, fails: [...this.fails] };
     this.result = this.last;
     this.trick = null;
     this.turn = null;

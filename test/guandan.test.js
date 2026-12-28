@@ -334,3 +334,40 @@ test('the game is won only on a top-level hand that was the winners own to play'
   assert.equal(theirs.levelTeam, 0, 'but the next A hand is theirs');
   assert.equal(finish(0).phase, 'over');
 });
+
+test('three missed top-level hands of their own send a pair back to 2', () => {
+  const g = new Guandan(seeded(7), { humans: [] });
+  const miss = (first, second) => {
+    g.levels[0] = 14;
+    g.level = 14;
+    g.levelTeam = 0;
+    g.hands = g.hands.map((h, s) => (s === first || s === second ? [] : h.length ? h : [{ id: 1, rank: 3, suit: 'S' }]));
+    g.finished = [first, second];
+    g.checkEnd();
+  };
+  g.levels = [14, 5];
+  miss(1, 3);
+  assert.deepEqual(g.fails, [1, 0]);
+  assert.equal(g.levels[0], 14);
+  miss(1, 3);
+  assert.equal(g.last.reset, null);
+  miss(1, 3);
+  assert.equal(g.levels[0], 2, 'back to 2 on the third miss');
+  assert.equal(g.last.reset, 0);
+  assert.deepEqual(g.fails, [0, 0], 'and the count starts over');
+  assert.equal(g.phase, 'done');
+});
+
+test('winning their own top-level hand with the partner last is a miss too', () => {
+  const g = new Guandan(seeded(8), { humans: [] });
+  g.levels = [14, 5];
+  g.level = 14;
+  g.levelTeam = 0;
+  g.hands[0] = [];
+  g.hands[1] = [];
+  g.hands[3] = [];
+  g.finished = [0, 1, 3];
+  g.checkEnd();
+  assert.equal(g.phase, 'done');
+  assert.deepEqual(g.fails, [1, 0]);
+});
