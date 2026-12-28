@@ -5,11 +5,30 @@ import { allMoves, beats, isWild, partner, team, tier, LEVEL_POWER, BJ } from '.
 
 const GROUPS = new Set(['single', 'pair', 'triple', 'fullhouse']);
 
-function costOf(m, counts, level) {
+const spot = (c) => `${c.rank}${c.suit}`;
+
+// Cards that sit in a straight flush made without wilds, counted by rank and suit. Spending the
+// last copy of one on anything else throws a bomb away.
+function flushCards(hand, moves, level) {
+  const held = new Map();
+  for (const m of moves) {
+    if (m.type !== 'sf' || m.cards.some((c) => isWild(c, level))) continue;
+    for (const c of m.cards) held.set(spot(c), 0);
+  }
+  for (const c of hand) if (!isWild(c, level) && held.has(spot(c))) held.set(spot(c), held.get(spot(c)) + 1);
+  return held;
+}
+
+function costOf(m, counts, level, held) {
   let cost = 0;
   const used = new Map();
+  const spent = new Map();
   for (const c of m.cards) {
     if (isWild(c, level)) { cost += 14; continue; }
+    if (m.type !== 'sf' && held.has(spot(c))) {
+      spent.set(spot(c), (spent.get(spot(c)) || 0) + 1);
+      if (spent.get(spot(c)) === held.get(spot(c))) cost += 12;
+    }
     used.set(c.rank, (used.get(c.rank) || 0) + 1);
     if (c.rank >= BJ) cost += 6;
     else if (c.rank === level) cost += 4;
@@ -30,8 +49,11 @@ export function chooseMove(g, seat) {
   const level = g.level;
   const counts = new Map();
   for (const c of hand) if (!isWild(c, level)) counts.set(c.rank, (counts.get(c.rank) || 0) + 1);
-  const cost = (m) => costOf(m, counts, level);
   const moves = allMoves(hand, level);
+  const held = flushCards(hand, moves, level);
+  const cost = (m) => costOf(m, counts, level, held);
+  // A straight is worth leading when it carries off cards that would otherwise go one at a time.
+  const loners = (m) => m.cards.filter((c) => !isWild(c, level) && counts.get(c.rank) === 1 && c.rank < BJ).length;
   const mine = hand.length;
   const rivals = [0, 1, 2, 3].filter((s) => team(s) !== team(seat) && g.active(s));
   const rivalMin = Math.min(...rivals.map((s) => g.hands[s].length));
@@ -46,6 +68,7 @@ export function chooseMove(g, seat) {
       if (left === 0) return m;
       let score = m.cards.length * 2.2 - m.key * 0.9 - cost(m);
       if (tier(m)) score -= 30;
+      if (m.type === 'straight') score += m.key * 0.5 + loners(m) * 2.5 - 4;
       if (left <= 10 && oneMoveLeft(hand.filter((c) => !m.cards.includes(c)), level)) score += tier(m) ? 60 : 25;
       if (m.type === 'single') {
         if (mateLeft === 1) score = 60 - m.key;

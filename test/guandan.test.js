@@ -440,3 +440,16 @@ test('1v1 tribute: the loser pays the winner after both have picked a hand', () 
   assert.equal(g.turn, 0, 'the payer leads');
   assert.deepEqual(g.hands.map((h) => h.length), [27, 27, 0, 0]);
 });
+
+test('a bot leads a straight that carries off its loose cards, and keeps a straight flush whole', () => {
+  const g = new Guandan(seeded(5), { humans: [] });
+  const give = (seat, str) => { g.hands[seat] = cards(str).map((c, i) => ({ ...c, id: 900 + seat * 30 + i })); };
+  g.level = 2;
+  g.trick = null;
+  g.turn = 0;
+  give(0, '3S 4D 5C 6S 7D 9H 9S KD KC AS');
+  assert.equal(chooseMove(g, 0).type, 'straight');
+  give(0, '3S 4S 5S 6S 7S 9H JD KC');
+  const m = chooseMove(g, 0);
+  assert.ok(m.type !== 'sf' && !m.cards.some((c) => c.suit === 'S'), 'leads a loose card, not a piece of the straight flush');
+});

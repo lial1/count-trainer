@@ -1,6 +1,9 @@
 # Changelog
 
 ## 2026-12-28
+- Guandan computer players now play straights and keep straight flushes (guandan-bot.js). Before: straights led 0.06 a hand across all four seats, straight flushes 0.07, because the lead score punished a straight's high top card and nothing stopped a bot from spending a straight flush card as a single. Now a straight scores for the loose cards it carries off, and the last copy of a straight flush card costs 12 to use elsewhere. After: straights 0.73 a hand, straight flushes 0.43. New bots vs old over 600 games: 47.7% of games, 49.5% of hands (even within noise, so more varied, not stronger).
+
+## 2026-12-28
 - Guandan 1v1 (asked in the group chat): a "1v1" box in the lobby (`cfg.duel`). Seats 0 and 1 play. The deck is still cut into four piles of 27, each player is shown two (privately, on their own line) and plays one, so the opponent holds one of the two never seen. New `pick` phase before tribute, `choose(seat, i)`, a "Hand I passed" button to look at the pile let go. The hand ends when one player is out. Scoring is my pick, not from the chat: up 1, 2 if the loser holds 5 or more cards, 3 if 10 or more (`duelGain`). Tribute, red jokers and the three misses at the top work as in the four player game. With a timer or time bank on, the pick gets 60 seconds, then the first pile is taken.
 - Guandan: when tribute is called off by the red jokers, the table and the log now say who held them (one player with both, or the two with one each): `tribute.holders`.
 - Guandan: a Tally tab next to Chat and Log, hands won by each side and one line a hand (level, who took it, levels gained, finishing order). Kept on the table (`history`) whether or not the log is on, and cleared when a new game starts.
