@@ -9,8 +9,12 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='6' y='2' width='20' height='28' rx='3' fill='%23fbf6ea'/><text x='16' y='23' font-size='18' text-anchor='middle' fill='%23a3211b'>%E2%99%A0</text></svg>">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="table.css">
+<link rel="stylesheet" href="arcade.css">
+  <link rel="stylesheet" href="minimal.css">
+  <script type="module" src="arcade.js"></script>
 </head>
-<body>
+<body class="bank">
+
   <header class="top">
     <h1><a href="./" class="home">True Count</a> <span class="sub">Home game</span></h1>
     <div class="top-actions" id="topActions"></div>
@@ -58,7 +62,7 @@
     <form id="limitsForm"></form>
   </dialog>
 
-  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+  <script src="assets/mqtt.min.js"></script>
   <script type="module" src="table.js"></script>
 </body>
 </html>

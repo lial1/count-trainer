@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 550">
+<defs>
+ <linearGradient id="paper" x2="0.4" y2="1"><stop stop-color="#fffdf2"/><stop offset="1" stop-color="#c6ded5"/></linearGradient>
+ <linearGradient id="jade" x2=".8" y2="1"><stop stop-color="#90f3cf"/><stop offset="1" stop-color="#238878"/></linearGradient>
+ <pattern id="grain" width="5" height="5" patternUnits="userSpaceOnUse"><path fill="#0d2827" d="M0 0h1v1H0z"/></pattern>
+</defs>
+<!-- Folded wings -->
+<path fill="#22675f" d="M279 303 464 48l-36 221-91 68z"/>
+<path fill="url(#jade)" d="m464 48-79 198-106 57z"/>
+<path fill="#164841" d="m464 48-56 197-23 1z"/>
+<path fill="#80c4ad" d="M428 269 464 48l-12 177z"/>
+<path fill="#b2c9bd" d="M44 385 215 262l107 48-89 32z"/>
+<path fill="#fff9e5" d="M44 385 217 282l56 29z"/>
+<path fill="#33736a" d="M46 384 270 285l-32 43z"/>
+<path fill="#e5efe2" d="M71 57 385 286 224 318z"/>
+<path fill="url(#paper)" d="M71 57 352 212l33 74z"/>
+<path fill="#95b9b0" d="M71 57 385 286l-94-21z"/>
+<path fill="#48827b" d="M71 57 291 265l-67 53z"/>
+<path fill="url(#grain)" opacity=".6" d="M71 57 291 265l-67 53z"/>
+<path fill="#cfe2d7" d="M71 57 224 318l-37-89z"/>
+<path fill="#c4483d" d="m224 181 1-9 9-2 7 6 3 7 7-2 8 6-1 8-21 5z"/>
+<path fill="#fff7df" d="m224 318 67-53 94 21 82-47-91 119-102 16z"/>
+<path fill="#9ab8ac" d="m224 318 161-32-109 88z"/>
+<path fill="#568982" d="m224 318 103 9-51 47z"/>
+<path fill="#2d605a" d="m276 374 100-16 9-72z"/>
+<path fill="#96d9bc" d="m276 374 54-64 55-24z"/>
+<path fill="#143637" d="m385 286-9 72 70-61z"/>
+<!-- Neck and beak -->
+<path fill="url(#paper)" d="m376 358 78-159 59-55-68 153z"/>
+<path fill="#83ada1" d="m376 358 137-214-68 153z"/>
+<path fill="#f9efce" d="m454 199 59-55 46 49-50-6z"/>
+<path fill="#e05844" d="m489 166 24-22 31 33z"/>
+<path fill="#163137" d="m510 178 10-1-7 6z"/>
+<path fill="#e2af60" d="m518 186 41 7 52 47z"/>
+<path fill="#b7773e" d="m518 186 93 54-71-31z"/>
+<path fill="#d4a458" d="m279 379-122 87 111-88zm21 0-93 103 82-103z"/>
+<g fill="#e9b96f"><path d="m84 277 6 13 13 6-13 6-6 13-6-13-13-6 13-6zM358 71l4 9 9 4-9 4-4 9-4-9-9-4 9-4zM507 349l6 12 12 6-12 6-6 12-6-12-12-6 12-6z"/></g>
+<g fill="none" stroke="#89d5b9" opacity=".38"><path d="M52 418h148m-76 8h78m136-25h223m-250 12h122m-96 12h42M120 111h174m-85-10h71M450 96h99m-82 8h43"/></g>
+</svg>

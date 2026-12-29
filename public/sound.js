@@ -10,7 +10,7 @@ let ctx = null;
 let master = null;
 let noiseBuf = null;
 // How many recordings each sound has in sounds/ (name-1.mp3 ... name-N.mp3). Empty = synthesized.
-const SAMPLED = {};
+const SAMPLED = {deal:1,shuffle:1,pluck:1,sweep:1,thunder:1};
 const samples = {};
 
 async function loadSamples() {
@@ -138,19 +138,60 @@ const SOUNDS = {
   lose(t) { tone(t, 220, 0.25, 0.12, 'triangle'); tone(t + 0.12, 165, 0.3, 0.1, 'triangle'); },
   push(t) { tone(t, 520, 0.12, 0.08); },
   bomb: boom,
+  four(t){noise(t,.14,380,.7,.8);tone(t,125,.21,.24)},
+  five(t){for(const dt of [0,.11]){noise(t+dt,.16,410,.8,.65);tone(t+dt,105,.25,.2)}},
+  flush(t){for(let i=0;i<6;i++)tone(t+i*.047,440*Math.pow(1.22,i),.32,.105)},
+  heavy(t){boom(t);boom(t+.19)},
+  crown(t){boom(t);for(let i=0;i<3;i++)sweep(t+i*.12,320+i*180,1400+i*300,.6,.13);boom(t+.49)},
+  shuffle(t){for(let i=0;i<24;i++)noise(t+i*.025,.04,1900,.7,.3)},
   turn(t) { tone(t, 990, 0.12, 0.08); tone(t + 0.12, 1320, 0.16, 0.07); },
 };
 
 // Plays a sound `delayMs` from now. Silently does nothing until the page has been tapped once.
-export function play(name, delayMs = 0) {
+function zheng(name,t,size){
+  if(!samples.pluck?.length || !samples.sweep?.length || !samples.thunder?.length)return false;
+  function strike(key,offset,rate,volume,length){
+    const src=ctx.createBufferSource(), gain=ctx.createGain(), start=t+offset;
+    src.buffer=samples[key][0];
+    src.playbackRate.value=rate;
+    gain.gain.setValueAtTime(volume,start);
+    gain.gain.setValueAtTime(volume,start+length*.6);
+    gain.gain.linearRampToValueAtTime(0,start+length);
+    src.connect(gain).connect(master);
+    src.start(start);src.stop(start+length);
+  }
+  switch(name){
+    case 'four': strike('pluck',0,1,.36,.72);break;
+    case 'five': strike('pluck',0,1,.38,.8);strike('pluck',.115,1.5,.33,.85);break;
+    case 'flush': strike('sweep',0,1.13,.92,1.45);break;
+    case 'heavy': {
+      const extra=Math.max(0,Math.min(4,size-6));
+      strike('thunder',0,1-extra*.04,.71+extra*.05,1.42+extra*.14);
+      for(let i=0;i<=extra;i++)strike('pluck',.09*i,1+i*.25,.22,.5);
+      break;
+    }
+    case 'crown':
+      strike('thunder',0,.78,.95,2.6);
+      strike('sweep',.18,1,.69,2.3);
+      strike('pluck',.68,1.5,.5,1.2);
+      break;
+    default:return false;
+  }
+  return true;
+}
+export function play(name, delayMs = 0, size = 6) {
+  if(['win','blackjack','heavy','crown','flush','four','five'].includes(name)) setTimeout(()=>window.dispatchEvent(new Event('accent')),delayMs);
   if (!prefs.on) return;
   if (!ctx || ctx.state !== 'running') return;
   const t = ctx.currentTime + delayMs / 1000;
+  if(zheng(name,t,size))return;
+  if(name==='emote'){tone(t,880,.13,.065);tone(t+.09,1320,.18,.04);return}
   const recs = samples[name];
   if (recs?.length) {
     const src = ctx.createBufferSource();
     src.buffer = recs[Math.floor(Math.random() * recs.length)];
     src.playbackRate.value = 0.96 + Math.random() * 0.08;
+    if(name==='deal')noise(t,.095,2800,.85,.23);
     src.connect(master);
     src.start(t);
     return;
