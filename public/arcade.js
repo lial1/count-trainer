@@ -116,7 +116,8 @@ function level(){
   find('#elapsed').value=song.currentTime/(song.duration||96);
   find('#timing').textContent=time(song.currentTime)+' / '+time(song.duration||96);
   const remaining=Number.isFinite(song.duration)?song.duration-song.currentTime:1;
-  const fade=Math.max(0,Math.min(1,song.currentTime/.5,remaining/1.4));
+  // Start with audible volume so the browser evaluates the real playback request.
+  const fade=Math.max(0,Math.min(1,.04+song.currentTime/.5,remaining/1.4));
   song.volume=Number(volume.value)/100*tracks[current][2]*fade;
 }
 function update(){
@@ -124,7 +125,7 @@ function update(){
   music.setAttribute('aria-pressed',String(playing));
   music.title=playing?'Turn music off':'Play '+tracks[current][0];
   music.setAttribute('aria-label',music.title);
-  music.textContent=playing?'Ⅱ':'♫';
+  music.textContent=playing?'Ⅱ':blocked?'▶':'♫';
 }
 async function play(){
   if(!enabled.checked)return;
@@ -173,14 +174,18 @@ song.onplaying=()=>{
 song.onpause=()=>{clearInterval(timer);update()};
 song.onended=()=>{next();play()};
 next();level();
-// A direct invite can open before the browser allows audible playback.
+// Browsers may require a gesture on any page, including the game picker.
 function unlock(e){
-  if(blocked&&!mixer.contains(e.target)&&!e.target.closest('a'))play();
+  if(!blocked||!enabled.checked||e.target.closest?.('#music, #enabled, #tracks, #prev, #skip'))return;
+  if(e.type==='pointerdown'&&e.pointerType!=='mouse')return;
+  if(e.type==='keydown'&&(e.repeat||e.ctrlKey||e.metaKey||e.altKey))return;
+  play();
 }
+document.addEventListener('pointerdown',unlock,true);
 document.addEventListener('click',unlock,true);
 document.addEventListener('keydown',unlock,true);
 window.addEventListener('storage',e=>{
   if(e.key==='tc-palette')applyPalette(e.newValue);
   if(e.key==='tc-music'&&e.newValue==='off'&&enabled.checked)setEnabled(false);
 });
-if(mode>=0)play();
+play();
