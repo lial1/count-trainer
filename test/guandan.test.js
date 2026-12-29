@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Guandan, sortHand, classify, beats, allMoves, returnable, payable, buildDeck, team, partner, nextSeat, power, isWild, RJ, BJ, duelGain } from '../public/guandan-engine.js';
+import { Guandan, sortHand, classify, readingsFor, beats, allMoves, returnable, payable, buildDeck, team, partner, nextSeat, power, isWild, RJ, BJ, duelGain } from '../public/guandan-engine.js';
 import { chooseMove, turnsToEmpty } from '../public/guandan-bot.js';
 
 const seeded = (seed) => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
@@ -476,4 +476,28 @@ test('a bot close to out wins the trick with a card nothing beats, then finishes
   g.turn = 0;
   g.trick = { move: { type: 'single', key: 13, size: 1, cards: cards('KS') }, by: 3 };
   assert.equal(chooseMove(g, 0).cards[0].rank, 17, 'red joker takes the lead back');
+});
+
+test('a wild that can stand for more than one card lets the player pick the lower reading', () => {
+  const names = (str, level, cur) => readingsFor(cards(str), level, cur).map((r) => `${r.type}${r.key}`);
+  assert.deepEqual(names('3S 3D 4C 4S 6H', 6), ['fullhouse4', 'fullhouse3']);
+  assert.deepEqual(names('4S 5D 6C 7S 2H', 2), ['straight8', 'straight7']);
+  assert.deepEqual(names('3S 3D 3C 6H 6H', 6), ['bomb3', 'fullhouse3'], 'a bomb can be played soft as a full house');
+  assert.deepEqual(names('9S 6H', 6), ['pair9'], 'a pair reads one way');
+  assert.deepEqual(names('6H', 6), ['single15'], 'alone it is a level card');
+  const three = { type: 'fullhouse', key: 3, size: 5 };
+  assert.deepEqual(names('3S 3D 4C 4S 6H', 6, three), ['fullhouse4'], 'following, only the readings that beat the table');
+  assert.equal(classify(cards('3S 3D 4C 4S 6H'), 6).length, 1, 'computer players still see the highest only');
+
+  const g = new Guandan(seeded(5), { humans: [] });
+  g.level = 6;
+  g.trick = null;
+  g.turn = 0;
+  g.hands[0] = cards('3S 3D 4C 4S 6H KS');
+  const ids = g.hands[0].slice(0, 5).map((c) => c.id);
+  assert.equal(g.play(0, ids, 'fullhouse', 3).key, 3, 'played as 3 3 3 4 4');
+  g.trick = null;
+  g.turn = 0;
+  g.hands[0] = cards('3S 3D 4C 4S 6H KS');
+  assert.equal(g.play(0, g.hands[0].slice(0, 5).map((c) => c.id), 'fullhouse').key, 4, 'no pick means the highest');
 });

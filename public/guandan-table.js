@@ -50,6 +50,7 @@ export class GuandanTable {
     this.log = [];
     this.history = [];
     this.rev = 0;
+    this.paused = false;
     this.join(hostPid, hostName);
   }
 
@@ -184,8 +185,17 @@ export class GuandanTable {
     this.game = new Guandan(this.rng, { humans, top: this.cfg.top, tribute: this.cfg.tribute, duel: this.cfg.duel });
     this.history = [];
     this.phase = 'game';
+    this.paused = false;
     this.fillBanks();
     this.noteDeal();
+  }
+
+  // The host stops the game while someone is away: no moves, no clocks, until it is started again.
+  setPaused(on) {
+    if (this.phase !== 'game' || this.game.phase === 'over') throw new Error('No game to pause');
+    if (this.paused === Boolean(on)) return;
+    this.paused = Boolean(on);
+    this.note({ k: 'pause', on: this.paused });
   }
 
   // Everyone gets a full time bank at the start of each hand.
@@ -234,7 +244,7 @@ export class GuandanTable {
     const g = this.game;
     if (msg.t === 'play') {
       const lead = !g.trick;
-      const m = g.play(seat, msg.ids, msg.type);
+      const m = g.play(seat, msg.ids, msg.type, msg.key);
       const cards = [...m.cards].sort((a, b) => a.rank - b.rank).map(code).join(' ');
       this.note({ k: 'play', name: this.nameAt(seat), type: m.type, cards, lead });
       if (!g.active(seat)) this.note({ k: 'out', name: this.nameAt(seat), place: g.finished.indexOf(seat) });
@@ -267,6 +277,7 @@ export class GuandanTable {
 
   toLobby() {
     this.game = null;
+    this.paused = false;
     this.phase = 'lobby';
   }
 
@@ -274,9 +285,11 @@ export class GuandanTable {
     const seat = this.seatOf(pid);
     const g = this.game;
     if (this.phase !== 'game' || seat === null) throw new Error('You are not in this game');
+    if (this.paused) throw new Error('The game is paused');
     if (msg.t === 'play') {
       const ids = Array.isArray(msg.ids) ? msg.ids.slice(0, 10).map(Number) : [];
-      this.move(seat, { t: 'play', ids, type: typeof msg.type === 'string' ? msg.type : undefined });
+      const key = Number.isInteger(msg.key) ? msg.key : undefined;
+      this.move(seat, { t: 'play', ids, type: typeof msg.type === 'string' ? msg.type : undefined, key });
     } else if (msg.t === 'pass') this.move(seat, { t: 'pass' });
     // The card travels as `card`: a guest's move carries its own `id`, the one the host answers.
     else if (msg.t === 'give') this.move(seat, { t: 'give', id: Number(msg.card) });
@@ -300,7 +313,7 @@ export class GuandanTable {
   // Plays one move for a computer player, if one is up.
   botStep() {
     const g = this.game;
-    if (!g || g.phase !== 'play' || !this.isBot(g.turn)) return false;
+    if (!g || this.paused || g.phase !== 'play' || !this.isBot(g.turn)) return false;
     const seat = g.turn;
     const m = chooseMove(g, seat);
     if (m) this.move(seat, { t: 'play', ids: m.cards.map((c) => c.id), type: m.type });
@@ -311,7 +324,7 @@ export class GuandanTable {
   // The turn timer ran out: pass, or lead the lowest card, or hand back a low loner.
   timeout(seat) {
     const g = this.game;
-    if (!g) return;
+    if (!g || this.paused) return;
     if (g.choosing(seat)) this.move(seat, { t: 'pick', pile: 0 });
     else if (g.paying(seat)) this.move(seat, { t: 'pay', id: payable(g.hands[seat], g.level)[0].id });
     else if (g.phase === 'return' && g.owes(seat)) this.move(seat, { t: 'give', id: pickReturn(g.hands[seat], g.level).id });
@@ -326,7 +339,7 @@ export class GuandanTable {
     const g = this.game;
     if (!g) return '';
     const left = g.hands.reduce((n, h) => n + h.length, 0);
-    return [g.handNo, g.phase, this.waitingOn().join(), g.passes, left, this.cfg.timer, this.cfg.bank].join(':');
+    return [g.handNo, g.phase, this.waitingOn().join(), g.passes, left, this.cfg.timer, this.cfg.bank, this.paused ? 'p' : ''].join(':');
   }
 
   // What everyone at the table may see. Hands are never in here, only counts once they are 10 or lower.
@@ -335,6 +348,7 @@ export class GuandanTable {
     const face = (p) => ({ name: p.name, tag: tags.get(p.pid) || '', online: online.has(p.pid), host: p.pid === this.hostPid });
     return {
       phase: this.phase,
+      paused: Boolean(this.paused),
       cfg: this.cfg,
       canStart: this.canStart(),
       seats: [0, 1, 2, 3].map((s) => {

@@ -345,3 +345,27 @@ test('the tally keeps one line a hand, with the log on or off', () => {
   t.start();
   assert.equal(t.history.length, 0, 'a new game starts a new tally');
 });
+
+test('the host can pause the game: no moves, no computer players, no timeouts until it is on again', () => {
+  const t = full({ bots: true });
+  t.stand('c');
+  t.start();
+  const token = t.turnToken();
+  t.setPaused(true);
+  assert.equal(t.view().paused, true);
+  assert.notEqual(t.turnToken(), token, 'the clocks are set again');
+  const cards = t.game.hands.map((h) => h.length);
+  assert.throws(() => t.act('h', { t: 'pass' }), /paused/);
+  assert.equal(t.botStep(), false);
+  t.timeout(t.game.turn);
+  assert.deepEqual(t.game.hands.map((h) => h.length), cards, 'nothing was played');
+  assert.equal(t.log.at(-1).k, 'pause');
+  const back = GuandanTable.restore(JSON.parse(JSON.stringify(t)), seeded(2));
+  assert.equal(back.paused, true, 'a host refresh keeps it paused');
+  t.setPaused(false);
+  if (t.isBot(t.game.turn)) assert.equal(t.botStep(), true); else step(t);
+  t.setPaused(true);
+  t.toLobby();
+  assert.equal(t.paused, false);
+  assert.throws(() => t.setPaused(true), /No game/);
+});

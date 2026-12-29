@@ -100,8 +100,13 @@ function readPlain(ranks, suits, level) {
   return null;
 }
 
+// Types where a wild can stand for more than one card, so the same cards read higher or lower:
+// 3 3 4 4 and a wild is a full house of 4s or of 3s.
+const SLIDES = new Set(['fullhouse', 'straight', 'sf', 'tube', 'plate']);
+
 // Every way a set of cards can be read, strongest first, keeping the highest reading of each type.
-export function classify(cards, level) {
+// With `every`, the lower readings of those types are kept too, for a player who wants one.
+export function classify(cards, level, every = false) {
   const n = cards.length;
   if (n < 1 || n > 10) return [];
   const rest = cards.filter((c) => !isWild(c, level));
@@ -110,7 +115,9 @@ export function classify(cards, level) {
   const suits = rest.map((c) => c.suit);
   const best = new Map();
   const consider = (r) => {
-    if (r && (!best.has(r.type) || best.get(r.type).key < r.key)) best.set(r.type, r);
+    if (!r) return;
+    const k = every && SLIDES.has(r.type) ? `${r.type}${r.key}` : r.type;
+    if (!best.has(k) || best.get(k).key < r.key) best.set(k, r);
   };
   if (wilds === 0) consider(readPlain(ranks, suits, level));
   else if (wilds === 1) {
@@ -219,12 +226,11 @@ export function allMoves(hand, level) {
   return out;
 }
 
-// How cards can be played right now: every reading on a lead, else the one that beats `current`.
+// How cards can be played right now, strongest first: every reading on a lead, else the ones
+// that beat `current`.
 export function readingsFor(cards, level, current) {
-  const all = classify(cards, level);
-  if (!current) return all;
-  const r = all.find((x) => beats(x, current));
-  return r ? [r] : [];
+  const all = classify(cards, level, true);
+  return current ? all.filter((x) => beats(x, current)) : all;
 }
 
 export function legalMoves(hand, level, current) {
@@ -479,14 +485,16 @@ export class Guandan {
     return readingsFor(cards, this.level, this.trick?.move);
   }
 
-  play(seat, ids, type) {
+  // `type` and `key` pick one reading when the cards have several. Without them, the strongest.
+  play(seat, ids, type, key) {
     if (this.phase !== 'play' || seat !== this.turn) throw new Error('Not your turn');
     const hand = this.hands[seat];
     const cards = [...new Set(ids)].map((id) => hand.find((c) => c.id === id));
     if (!cards.length || cards.some((c) => !c)) throw new Error('Those cards are not in your hand');
     const options = this.readings(cards);
     if (!options.length) throw new Error(this.trick ? 'That does not beat the cards on the table' : 'Those cards do not go together');
-    const reading = (type && options.find((r) => r.type === type)) || options[0];
+    const reading = (type && options.find((r) => r.type === type && r.key === key))
+      || (type && options.find((r) => r.type === type)) || options[0];
     this.hands[seat] = hand.filter((c) => !cards.includes(c));
     if (!this.trick) this.shown = [null, null, null, null];
     const move = { ...reading, cards };

@@ -2,7 +2,7 @@
 // invite link. Everything goes through the encrypted room in net.js, and each player's hand goes
 // on a private line only that player can read (seal.js).
 
-import { readingsFor, returnable, payable, isWild, power, tier, BJ, RJ } from './guandan-engine.js';
+import { readingsFor, returnable, payable, isWild, power, tier, BJ, RJ, LEVEL_POWER } from './guandan-engine.js';
 import { GuandanTable, cleanName, cleanText, TIMERS, TOPS, BANKS, GRACE, RETURN_SECS, PICK_SECS } from './guandan-table.js';
 import { openRoom, newKey, validKey } from './net.js';
 import { makeIdentity, tagOf, sharedKey, seal, unseal } from './seal.js';
@@ -189,6 +189,8 @@ function arm() {
   // Whoever was thinking pays for it out of their time bank.
   if (S.thinking) t.charge(S.thinking.seat, Date.now() - S.thinking.at);
   S.thinking = null;
+  // Paused: nobody is on the clock and the computer players wait.
+  if (t.paused) return;
   const people = t.waitingOn().filter((s) => !t.isBot(s));
   let ms = 0;
   if (people.length && t.cfg.bank) {
@@ -297,6 +299,7 @@ function apply(who, msg) {
   else if (msg.t === 'kick') t.remove(Number(msg.seat));
   else if (msg.t === 'start') t.start();
   else if (msg.t === 'lobby') t.toLobby();
+  else if (msg.t === 'pause') t.setPaused(msg.on);
 }
 
 /* ---------- guest ---------- */
@@ -523,6 +526,7 @@ function logLine(e, level) {
     p.append(who(e.name), ' ', el('small', '', 'was left with'));
     for (const code of String(e.cards).split(' ')) p.append(logCard(code, level));
   } else if (e.k === 'pass') { p.className = 'dim'; p.append(`${e.name} passed`); }
+  else if (e.k === 'pause') { p.className = 'note'; p.append(e.on ? 'The host paused the game' : 'The host started the game again'); }
   else if (e.k === 'out') { p.className = 'note'; p.append(`${e.name} is out ${PLACES[e.place]}`); }
   else if (e.k === 'result') {
     p.className = 'note';
@@ -901,6 +905,7 @@ function statusText(v) {
   if (sending) return sending;
   const net = netNote();
   if (net) return net;
+  if (v.paused) return isHost() ? 'Game paused' : 'The host paused the game';
   const left = secondsLeft(v);
   const banked = g.banks && g.phase === 'play' && left !== null;
   const clock = left === null ? '' : ` · ${banked ? clockText(bankLeft(v, g.turn)) : `${left}s`}`;
@@ -942,12 +947,26 @@ function button(label, id, { primary = false, disabled = false, key = '', data =
   return b;
 }
 
+// What a reading is called on its button. The ones a wild can slide say where they stand:
+// "full house, 4s", "straight to 7".
+function readingName(r, level) {
+  if (r.type === 'fullhouse') return `${TYPE[r.type]}, ${face(r.key === LEVEL_POWER ? level : r.key)}s`;
+  if (['straight', 'sf', 'tube', 'plate'].includes(r.type)) return `${TYPE[r.type]} to ${face(r.key)}`;
+  return TYPE[r.type];
+}
+
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
 function renderControls(v) {
   const g = v.g;
   const box = $('controls');
   box.textContent = '';
   if (g.phase === 'over') {
     if (isHost()) box.append(button('Back to lobby', 'toLobby', { primary: true }));
+    return;
+  }
+  if (v.paused) {
+    if (isHost()) box.append(button('Resume game', 'pauseGame', { primary: true }));
     return;
   }
   if (!playing()) return;
@@ -978,10 +997,10 @@ function renderControls(v) {
   const cards = picked();
   const options = cards.length ? readingsFor(cards, g.level, g.move) : [];
   box.append(button('Pass', 'pass', { disabled: g.by === null, key: 'P' }));
-  // Two wilds can turn the same six cards into a tube or a plate, so the leader picks.
-  const plain = options.filter((r) => !tier(r));
-  if (g.by === null && options.length && !tier(options[0]) && plain.length > 1) {
-    for (const r of plain) box.append(button(`Play as ${TYPE[r.type]}`, '', { primary: true, data: { play: r.type } }));
+  // A wild can make the same cards read more than one way (a full house of 4s or of 3s, a tube
+  // or a plate), so the player picks. Strongest first.
+  if (options.length > 1) {
+    for (const r of options) box.append(button(cap(readingName(r, g.level)), '', { primary: true, data: { play: r.type, key: String(r.key) } }));
   } else {
     box.append(button('Play', '', { primary: true, disabled: !options.length, key: 'Enter', data: { play: '' } }));
   }
@@ -1034,7 +1053,7 @@ const canPrepass = (g) => playing() && g.phase === 'play' && g.by !== null && g.
 // Sends the pass that was set ahead, or drops it when the trick ended before the turn came.
 function prepass(v) {
   const g = v.g;
-  if (!S.prepass) return;
+  if (!S.prepass || v.paused) return;
   if (myTurn(g) && g.by !== null) {
     S.prepass = false;
     // After this draw is done: for the host a move redraws the table right away.
@@ -1073,22 +1092,22 @@ function tapCard(id) {
   renderControls(S.view);
 }
 
-function playCards(type) {
+function playCards(type, key) {
   const g = S.view?.g;
-  if (!g || !myTurn(g) || S.pending) return;
+  if (!g || S.view.paused || !myTurn(g) || S.pending) return;
   const cards = picked();
   if (!cards.length) return;
   if (!readingsFor(cards, g.level, g.move).length) {
     flash(g.by === null ? 'Those cards do not go together' : 'That does not beat the cards on the table');
     return;
   }
-  act({ t: 'play', ids: cards.map((c) => c.id), type: type || undefined });
+  act({ t: 'play', ids: cards.map((c) => c.id), type: type || undefined, key: key ? Number(key) : undefined });
   S.selected = new Set();
 }
 
 function pass() {
   const g = S.view?.g;
-  if (!g || !myTurn(g) || g.by === null || S.pending) return;
+  if (!g || S.view.paused || !myTurn(g) || g.by === null || S.pending) return;
   act({ t: 'pass' });
   S.selected = new Set();
 }
@@ -1144,6 +1163,7 @@ function openSettings() {
     ${!isHost() && inGame ? `<p class="lede cfg">${cfgLine(v.cfg)}</p>` : ''}
     <div class="row-actions">
       <button class="act" id="copyInvite">Copy invite link</button>
+      ${isHost() && inGame && v.g.phase !== 'over' ? `<button class="act" id="pauseGame">${v.paused ? 'Resume game' : 'Pause game'}</button>` : ''}
       ${isHost() && inGame ? '<button class="act" id="endGame">End game</button>' : ''}
     </div>`;
   $('setDlg').showModal();
@@ -1158,7 +1178,7 @@ document.addEventListener('click', (e) => {
   if (!t) return;
   if ('close' in t.dataset) { t.closest('dialog').close(); return; }
   if (t.dataset.card) tapCard(Number(t.dataset.card));
-  else if ('play' in t.dataset) playCards(t.dataset.play);
+  else if ('play' in t.dataset) playCards(t.dataset.play, t.dataset.key);
   else if (t.id === 'pass') pass();
   else if (t.id === 'prepass') togglePrepass();
   else if (t.id === 'giveBack') giveBack();
@@ -1178,7 +1198,10 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'openSide') setSide(!S.sideOpen);
   else if (t.id === 'closeSide') setSide(false);
   else if (t.dataset.tab) setSide(true, t.dataset.tab);
-  else if (t.id === 'endGame') {
+  else if (t.id === 'pauseGame') {
+    if ($('setDlg').open) $('setDlg').close();
+    act({ t: 'pause', on: !S.view.paused });
+  } else if (t.id === 'endGame') {
     // Ending the game takes a second tap, so a stray tap does not throw it away.
     if (!S.endArm) {
       S.endArm = true;
