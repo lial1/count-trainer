@@ -1,3 +1,4 @@
+import { faceArt, fan } from './deck.js';
 // Guandan online. One browser hosts and runs the table (guandan-table.js); friends join with the
 // invite link. Everything goes through the encrypted room in net.js, and each player's hand goes
 // on a private line only that player can read (seal.js).
@@ -6,6 +7,7 @@ import { readingsFor, returnable, payable, isWild, power, tier, BJ, RJ, LEVEL_PO
 import { GuandanTable, cleanName, cleanText, TIMERS, TOPS, BANKS, GRACE, RETURN_SECS, PICK_SECS } from './guandan-table.js';
 import { openRoom, newKey, validKey } from './net.js';
 import { makeIdentity, tagOf, sharedKey, seal, unseal } from './seal.js';
+import { profile, receive, relay } from './emotes.js';
 import { play as sfx, soundPrefs, setSound } from './sound.js';
 
 const PLACES = ['1st', '2nd', '3rd', 'last'];
@@ -53,7 +55,7 @@ const S = {
   heard: ['', '', '', ''], wasMyTurn: false, heardResult: 0,
   // chat and log
   feed: { chat: [], log: [], rev: 0 }, feedAt: 0, feedRev: -1, beats: 0,
-  tab: ['log', 'tally'].includes(store.get('gd-tab')) ? store.get('gd-tab') : 'chat', sideOpen: window.innerWidth >= 900 && (store.get('gd-side') ?? true), readN: 0, sideSig: '',
+  tab: ['log', 'tally'].includes(store.get('gd-tab')) ? store.get('gd-tab') : 'chat', sideOpen: window.innerWidth >= 900 && (store.get('gd-side') ?? false), readN: 0, sideSig: '',
 };
 
 /* ---------- timers ---------- */
@@ -133,14 +135,23 @@ function nameCard(mode) {
   const name = cleanName(store.get(NAME_KEY));
   card(`
     <form id="nameForm" data-mode="${mode}">
-      <h2>Guandan</h2>
-      <p class="lede">${mode === 'create' ? 'Four players in two teams, or 1v1. Start a table and send your friends the link.' : 'You have been invited to a table.'}</p>
+      <div class="eyebrow">01 &nbsp; / &nbsp; 掼蛋</div><h2>Guandan</h2>
+      <p class="lede">${mode === 'create' ? 'Team up for 2v2, play one-on-one, or practice against three bots.' : 'You have been invited to a table.'}</p>
       <label for="nameIn">Your name</label>
-      <input class="in" id="nameIn" maxlength="16" autocomplete="nickname" value="${esc(name)}" placeholder="Your name" required>
+      <input class="in" id="nameIn" maxlength="16" autocomplete="nickname" value="${esc(name)}" placeholder="Enter a nickname" required>
       <button class="act primary" type="submit">${mode === 'create' ? 'Create table' : 'Join table'}</button>
+      ${mode==='create'?'<button type="button" class="act" id="practice">Practice with bots</button>':''}
     </form>`);
-  $('nameIn').focus();
+  if(matchMedia('(pointer:fine)').matches)$('nameIn').focus();
 }
+
+document.addEventListener('click',e=>{
+  if(e.target.id!=='practice') return;
+  const name=cleanName($('nameIn').value)||'Player';
+  const table=new GuandanTable(pid,name,{bots:true,duel:false});
+  table.start();
+  startHost('practice', '', table, true);
+});
 
 function createTable(name) {
   const code = Array.from(crypto.getRandomValues(new Uint32Array(6)), (n) => ALPHA[n % ALPHA.length]).join('');
@@ -152,11 +163,21 @@ function createTable(name) {
 
 /* ---------- host ---------- */
 
-async function startHost(code, key, table) {
+async function startHost(code, key, table, practice=false) {
   S.role = 'host';
   S.code = code;
   S.key = key;
   S.table = table;
+  if(practice){
+    S.practice=true;
+    S.sideOpen=false;
+    S.tab='log';
+    $('openSide').textContent='History';
+    S.net='online';
+    document.body.classList.add('practice');
+    publish();
+    return;
+  }
   S.net = 'connecting';
   if ('BroadcastChannel' in window) {
     S.hostChannel = new BroadcastChannel(`gd-host-${code}`);
@@ -216,7 +237,7 @@ function arm() {
 
 function publish(save = true, priv = true) {
   const t = S.table;
-  if (save) store.set(hostKey(S.code), t);
+  if (save && !S.practice) store.set(hostKey(S.code), t);
   arm();
   const now = Date.now();
   const online = new Set([pid, ...[...S.seen].filter(([, at]) => now - at < AWAY_MS).map(([id]) => id)]);
@@ -265,6 +286,7 @@ async function onHostMsg(m) {
   S.peers.set(who, link);
   const away = !S.seen.has(who) || Date.now() - S.seen.get(who) > AWAY_MS;
   S.seen.set(who, Date.now());
+  if (msg.t === 'emote') return react(who,msg);
   if (msg.t === 'ping') {
     if (fresh || away) publish(false);
     return;
@@ -352,6 +374,7 @@ async function onGuestMsg(topic, m) {
   if (!S.hostSecret) return;
   let msg;
   try { msg = await unseal(S.hostSecret, m); } catch { return; }
+  if (msg.t === 'emote') return receive(msg,tableView());
   if (msg.t === 'you') {
     if (S.pending && msg.ack === S.pending.msg.id) settle();
     if (msg.at < S.youAt) return;
@@ -403,8 +426,18 @@ async function send(msg, quiet = false) {
 }
 
 // A move by whoever is at this browser.
+function tableView(){
+  return { seats:S.view?.g && S.view.seats, name:s=>nameOf(S.view,s),
+    anchor:s=>rel(s)===0?$('hand'):$('seat'+rel(s)) };
+}
+function react(who,msg){
+  relay(S.table.seatOf(who),msg,tableView(),event=>{
+    for(const id of S.peers.keys())if(S.table.player(id))tell(id,event);
+  });
+}
 function act(msg) {
   if (S.role === 'host') {
+    if(msg.t==='emote')return react(pid,msg);
     try { apply(pid, msg); } catch (e) { flash(e.message); return; }
     publish();
   } else if (MOVES.includes(msg.t)) {
@@ -505,6 +538,7 @@ function logCard(code, level) {
   const c = unpack(String(code));
   const joker = c.rank >= BJ;
   const node = el('span', `lc${c.rank === RJ || c.suit === 'H' || c.suit === 'D' ? ' red' : ''}`, joker ? (c.rank === RJ ? 'Red joker' : 'Black joker') : `${face(c.rank)}${SUIT[c.suit] || ''}`);
+  if (!joker) node.dataset.suit=SUIT_NAME[c.suit];
   if (!joker && level && isWild(c, level)) node.classList.add('wild');
   return node;
 }
@@ -553,7 +587,7 @@ function drawSide() {
   if (!open) { S.sideSig = ''; return; }
   // The host can turn the log off for the table, which takes the tab away.
   const logOn = v.cfg.log !== false;
-  const tab = logOn || S.tab !== 'log' ? S.tab : 'chat';
+  const tab = logOn || S.tab !== 'log' ? S.tab : S.practice ? 'tally' : 'chat';
   const history = v.history || [];
   const names = watchers(v);
   // The table is re-sent every few seconds. Only redraw when something changed, so the list keeps its place.
@@ -622,8 +656,10 @@ function drawSide() {
 function setSide(open, tab = S.tab) {
   S.sideOpen = open;
   S.tab = tab;
-  store.set('gd-side', open);
-  store.set('gd-tab', tab);
+  if(!S.practice){
+    store.set('gd-side', open);
+    store.set('gd-tab', tab);
+  }
   S.sideSig = '';
   // The table gets narrower or wider with the panel, so the hand is laid out again.
   draw();
@@ -640,7 +676,7 @@ const seatsIn = () => (duel() ? [0, 1] : [0, 1, 2, 3]);
 // The names on one side: a pair, or one player in a 1v1 game.
 const sideOf = (v, t) => (duel() ? nameOf(v, t) : `${nameOf(v, t)} and ${lower(nameOf(v, t + 2))}`);
 const solo = (v, t) => duel() && nameOf(v, t) !== 'You';
-const nameOf = (v, seat) => (playing() && seat === me() ? 'You' : v.seats[seat]?.name || 'Empty seat');
+const nameOf = (v, seat) => (playing() && seat === me() ? 'You' : v.seats[seat]?.bot ? 'Bot '+(seat+1) : v.seats[seat]?.name || 'Empty seat');
 const lower = (name) => (name === 'You' ? 'you' : name);
 const cardName = (c) => (c.rank === RJ ? 'red joker' : c.rank === BJ ? 'black joker' : `${face(c.rank)}${SUIT[c.suit]}`);
 
@@ -651,9 +687,8 @@ function cardEl(c, level, tag = 'div') {
   const wild = isWild(c, level);
   if (!joker && c.rank === level) node.classList.add('lvl');
   if (wild) node.classList.add('wild');
-  const corner = el('span', 'corner', joker ? 'JK' : face(c.rank));
-  corner.append(el('i', '', joker ? '★' : SUIT[c.suit]));
-  node.append(corner, el('span', 'pip', joker ? '★' : SUIT[c.suit]));
+  if (!joker) node.dataset.suit=SUIT_NAME[c.suit];
+  node.innerHTML = faceArt(joker ? 'JK' : face(c.rank), joker ? 'JK' : SUIT_NAME[c.suit], true);
   node.setAttribute('aria-label', joker ? cardName(c) : `${face(c.rank)} of ${SUIT_NAME[c.suit]}${wild ? ', wild' : ''}`);
   return node;
 }
@@ -733,8 +768,9 @@ function renderSeats(v) {
     seat.textContent = '';
     seat.classList.toggle('turn', g.phase === 'play' && g.turn === s);
     seat.classList.toggle('away', Boolean(p && !p.online));
-    const name = el('div', 'gd-name', p?.name || '');
+    const name = el('div', 'gd-name', p?.bot ? 'Bot ' + (s + 1) : p?.name || '');
     if (playing() && r === 2 && !duel()) name.append(el('small', '', 'partner'));
+    if(p && playing())profile(name,s,nameOf(v,s),act);
     seat.append(name);
     const place = g.finished.indexOf(s);
     if (g.banks && p && !p.bot && place < 0 && g.phase !== 'done' && g.phase !== 'over') {
@@ -742,7 +778,12 @@ function renderSeats(v) {
       clock.dataset.clock = s;
       seat.append(clock);
     }
-    if (place >= 0) seat.append(el('div', 'gd-place', PLACES[place]));
+    if(place>=0){
+      const badge=el('div','gd-place',PLACES[place]);
+      const stamp=g.handNo+'-'+place;
+      if(seat.dataset.finish!==stamp){badge.classList.add('finish');seat.dataset.finish=stamp}
+      seat.append(badge);
+    }
     else {
       // Counts are only called at 10 cards or fewer.
       const left = g.counts[s];
@@ -840,16 +881,21 @@ function layCards(box, hand, level, make) {
     else cols.push({ key, cards: [c] });
   }
   const width = box.clientWidth;
-  const cw = Math.round(Math.max(40, Math.min(56, width / 8.5)));
-  const step = cols.length > 1 ? Math.min(cw + 6, (width - cw) / (cols.length - 1)) : 0;
-  const down = Math.round(cw * 0.76) + 1;
+  const tallest = Math.max(1,...cols.map(col=>col.cards.length));
+  const overlap = tallest > 4 ? .67 : .76;
+  // Reserve space for all ranks before laying out the hand. Leave duel offers independent.
+  const available = box.id==='hand' ? innerHeight-box.getBoundingClientRect().top-scrollY-36-tallest : Infinity;
+  const cap = Math.floor(available / (1.4 + (tallest-1)*overlap));
+  const cw = Math.max(42, Math.min(64, Math.round(width / 8.2), cap));
+  const step = cols.length > 1 ? Math.min(cw * 1.1, (width - cw) / (cols.length - 1)) : 0;
+  const down = Math.round(cw * overlap) + 1;
   const left = (width - (cw + step * (cols.length - 1))) / 2;
-  const tallest = Math.max(...cols.map((c) => c.cards.length));
   box.style.setProperty('--cw', `${cw}px`);
   box.style.height = `${(tallest - 1) * down + cw * 1.4 + 14}px`;
   cols.forEach((col, i) => {
     col.cards.forEach((c, j) => {
       const node = make(c);
+      if(j<col.cards.length-1 || (step<cw*.82 && i<cols.length-1 && cols[i+1].cards.length>j)) node.classList.add('covered');
       node.style.left = `${left + i * step}px`;
       node.style.top = `${12 + j * down}px`;
       node.style.zIndex = String(j + 1);
@@ -1007,14 +1053,13 @@ function renderControls(v) {
 }
 
 function sounds(v) {
+  if(S.lastDeal!==v.g.handNo){S.lastDeal=v.g.handNo;sfx('shuffle')}
   const g = v.g;
   g.shown.forEach((shown, s) => {
     const sig = shown && shown !== 'pass' ? `${g.handNo}:${shown.cards.map((c) => c.id).join()}` : '';
     if (sig && sig !== S.heard[s]) {
       const big = tier(shown);
-      sfx(big ? 'bomb' : 'deal');
-      // Six of a kind and up, and the four jokers, go off twice.
-      if (big >= 12) sfx('bomb', 170);
+      sfx(!big?'deal':shown.type==='jokers'?'crown':shown.type==='sf'?'flush':shown.cards.length>=6?'heavy':shown.cards.length===5?'five':'four',0,shown.cards.length);
       // Not on the first draw, so a refresh does not replay a bomb that is already on the table.
       if (big && S.live) bang(s, shown);
     }
@@ -1070,9 +1115,9 @@ function renderGame(v) {
   tickClocks(v);
   renderPlays(v);
   renderNotice(v);
-  renderHand(v);
   renderStatus(v);
   renderControls(v);
+  renderHand(v);
   sounds(v);
 }
 
@@ -1081,6 +1126,33 @@ setInterval(() => {
 }, 500);
 
 /* ---------- moves ---------- */
+
+let drag=null,ignoreUntil=0;
+const rack=$('hand');
+rack.addEventListener('pointerdown',e=>{
+ const card=e.target.closest('[data-card]');
+ if(!card||!e.isPrimary||e.button!==0||iPay(S.view.g)||iOwe(S.view.g))return;
+ const id=Number(card.dataset.card);
+ drag={id,x:e.clientX,y:e.clientY,select:!S.selected.has(id),moved:false};
+ rack.setPointerCapture(e.pointerId);
+});
+rack.addEventListener('pointermove',e=>{
+ if(!drag||!e.isPrimary)return;
+ if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;
+ const mark=id=>{if(S.selected.has(id)!==drag.select)tapCard(id)};
+ if(!drag.moved){drag.moved=true;mark(drag.id)}
+ const steps=Math.ceil(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)/8);
+ for(let i=1;i<=steps;i++){
+   const c=document.elementFromPoint(drag.x+(e.clientX-drag.x)*i/steps,drag.y+(e.clientY-drag.y)*i/steps)?.closest('[data-card]');
+   if(c&&rack.contains(c))mark(Number(c.dataset.card));
+ }
+ drag.x=e.clientX;drag.y=e.clientY;
+});
+rack.addEventListener('pointerup',()=>{
+ if(drag){if(!drag.moved)tapCard(drag.id);ignoreUntil=performance.now()+300}
+ drag=null;
+});
+rack.addEventListener('pointercancel',()=>drag=null);
 
 function tapCard(id) {
   const g = S.view?.g;
@@ -1156,8 +1228,12 @@ function openSettings() {
   const opt = (vals, cur, fmt) => vals.map((x) => `<option value="${x}" ${x === cur ? 'selected' : ''}>${fmt(x)}</option>`).join('');
   const inGame = v?.phase === 'game';
   $('setBody').innerHTML = `
-    <div class="field"><label for="setSound">Sound</label><input type="checkbox" id="setSound" ${prefs.on ? 'checked' : ''}></div>
-    <div class="field"><label for="setVol">Volume</label><input type="range" id="setVol" min="0" max="1" step="0.05" value="${prefs.volume}"></div>
+    <button class="ghost" id="openMix">Music, suits and emotes ↗</button>
+    <div class="field"><label for="setSound">Sound effects</label><input type="checkbox" id="setSound" ${prefs.on ? 'checked' : ''}></div>
+    <div class="field"><label for="setVol">Effects volume</label><input type="range" id="setVol" min="0" max="1" step="0.05" value="${prefs.volume}"></div>
+    <details class="audition"><summary>Preview guzheng bomb sounds</summary>
+      ${[['four','Four'],['five','Five'],['flush','Straight flush'],['heavy','Six'],['heavy','Eight'],['heavy','Ten'],['crown','Joker bomb']].map(([cue,label],i)=>`<button class="ghost" data-cue="${cue}" data-count="${[4,5,5,6,8,10,4][i]}">${label}</button>`).join('')}
+    </details>
     ${isHost() && inGame && !v.cfg.bank ? `<div class="field"><label for="setTimer">Turn timer</label><select id="setTimer">${opt(TIMERS, v.cfg.timer, (x) => (x ? `${x} seconds` : 'Off'))}</select></div>` : ''}
     ${isHost() && inGame ? `<div class="field"><label for="setLog">Log of every move</label><input type="checkbox" id="setLog" ${v.cfg.log ? 'checked' : ''}></div>` : ''}
     ${!isHost() && inGame ? `<p class="lede cfg">${cfgLine(v.cfg)}</p>` : ''}
@@ -1176,8 +1252,10 @@ async function copyInvite() {
 document.addEventListener('click', (e) => {
   const t = e.target.closest('button');
   if (!t) return;
+  if(t.id==='openMix'){$('setDlg').close();$('mix').click();return}
+  if(t.dataset.cue){sfx(t.dataset.cue,0,Number(t.dataset.count));return}
   if ('close' in t.dataset) { t.closest('dialog').close(); return; }
-  if (t.dataset.card) tapCard(Number(t.dataset.card));
+  if (t.dataset.card) {if(e.detail===0||performance.now()>ignoreUntil)tapCard(Number(t.dataset.card));}
   else if ('play' in t.dataset) playCards(t.dataset.play, t.dataset.key);
   else if (t.id === 'pass') pass();
   else if (t.id === 'prepass') togglePrepass();
@@ -1250,7 +1328,7 @@ window.addEventListener('keydown', (e) => {
   const g = S.view?.g;
   if (!g || S.view.phase !== 'game' || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
   // Typing a message is not a move: P would pass.
-  if (e.target.closest?.('input, textarea, select')) return;
+  if (e.target.closest?.('input, textarea, select, .emotes, [role=button]')) return;
   const k = e.key.toLowerCase();
   if (k === 'enter') {
     if (e.target.closest?.('button.act, button.ghost, input, select')) return;

@@ -1,3 +1,4 @@
+import { faceArt, fan } from './deck.js';
 import {
   Game, BETS, deviations, INSURANCE_INDEX, DECK_POOL, MARGIN,
   explain, explainBet, handValue, ruleName, signed, upLabel, makeDrill, gradeDrill,
@@ -7,8 +8,6 @@ const PEN_POOL = [0.5, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
 const STORE = 'true-count-v1';
 const STAGGER = 150;
 const $ = (id) => document.getElementById(id);
-const SUIT = { spades: '♠', hearts: '♥', diamonds: '♦', clubs: '♣' };
-const TEXT = '︎'; // keeps suits as text glyphs instead of emoji on phones
 
 const blankStats = () => ({ plays: [0, 0], devs: [0, 0], counts: [0, 0], bets: [0, 0], net: 0 });
 
@@ -56,10 +55,9 @@ function record(entry) {
 
 function cardHtml(card, delay, cls = '') {
   const red = card.suit === 'hearts' || card.suit === 'diamonds';
-  const s = SUIT[card.suit] + TEXT;
-  const corner = `<b>${card.rank}</b><i>${s}</i>`;
-  return `<div class="card ${red ? 'red' : ''} ${cls}" style="--d:${delay}ms" role="img" aria-label="${card.rank} of ${card.suit}">
-    <span class="corner">${corner}</span><span class="pip">${s}</span><span class="corner flip">${corner}</span></div>`;
+
+  return `<div class="card ${red ? 'red' : ''} ${cls}" style="--d:${delay}ms" data-suit="${card.suit}" role="img" aria-label="${card.rank} of ${card.suit}">
+    ${faceArt(card.rank,card.suit)}</div>`;
 }
 
 // Cards get their animation class once. The stagger order follows the order they appear in.
@@ -99,6 +97,7 @@ function totalLabel(cards) {
 function renderTable() {
   // Two passes share one clock so the hit card lands before the dealer's draws.
   const clock = { n: 0, next() { const d = this.n * STAGGER; this.n += 1; return d; } };
+  document.querySelector('.arc-sub textPath').textContent = settings.h17 ? 'DEALER HITS SOFT 17' : 'DEALER STANDS ON ALL 17s';
   const playing = game.phase === 'play' || game.phase === 'insurance';
 
   const playerHtml = game.hands.length
@@ -113,7 +112,7 @@ function renderTable() {
           <div class="meta"><span class="total">${totalLabel(h.cards)}</span><span class="spot" aria-label="Bet ${h.bet} units">${h.bet}</span>${result}</div>
         </div>`;
       }).join('')
-    : `<p class="empty-note">Place your bet</p>`;
+    : `<div class="welcome">${fan()}<h2>Blackjack</h2><p>Choose a chip, then deal.</p></div>`;
   const dealerCards = renderCards(game.dealer, clock, game.holeHidden ? 1 : -1);
 
   ui.late = clock.n * STAGGER;
@@ -178,7 +177,7 @@ function renderControls() {
   }
   box.innerHTML = `<div class="chips" role="group" aria-label="Bet in units">${BETS.map((b) =>
     `<button class="chip" data-bet="${b}" aria-pressed="${b === ui.bet}" aria-label="Bet ${b} units" ${off}>${b}</button>`).join('')}</div>
-    <button class="act primary" data-deal ${off}>Deal<kbd>Enter</kbd></button>`;
+    <button class="act primary" data-deal ${off}>Deal · ${ui.bet}u<kbd>Enter</kbd></button>`;
 }
 
 const pct = ([ok, n]) => (n ? `${Math.round((ok / n) * 100)}%` : '–');
@@ -193,7 +192,7 @@ function renderCoach() {
   $('feed').innerHTML = ui.feed.length
     ? ui.feed.map((n) => `<article class="note ${n.tone ?? ''} ${n.big ? 'big' : ''}">
         <div class="tag">${n.tag}</div><h3>${n.title}</h3>${n.lines.map((l) => `<p>${l}</p>`).join('')}</article>`).join('')
-    : '';
+    : `<section class="guide"><h2 class="section-title">Hi-Lo guide</h2><p>Start at zero. Count each card as it appears.</p><div><b>2 – 6</b><strong>+1</strong></div><div><b>7 – 9</b><strong>0</strong></div><div><b>10, J, Q, K, A</b><strong>−1</strong></div><p>True count = running count ÷ decks left.</p></section>`;
 }
 
 function render() {
