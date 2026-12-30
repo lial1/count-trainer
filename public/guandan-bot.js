@@ -12,6 +12,14 @@ const WASTE_FOLLOW = 4;
 // still long gives that up, so each step above a queen costs this much on a lead.
 const HOLD_HIGH = 4;
 
+// Every number the play turns on, in one place so one can be changed and tried against the rest.
+// closeRest: a top card takes the lead back only when one play is left after it (2 lost to 1 by 0.14
+// levels a hand). sims: with simCards or fewer in hand, the best simK plays are each played out sims
+// times against guessed hands, and one replaces the rule's choice when it does better by simMargin levels.
+const P = { len: 2.2, key: 0.9, wasteLead: WASTE_LEAD, wasteFollow: WASTE_FOLLOW, hold: HOLD_HIGH, followCap: 14, bombTheirs: 8, bombRival: 6, bombMine: 8, closeRest: 1, overMate: 1, straight: 1, bombLead: 30, topLead: 40, sims: 20, simK: 3, simCards: 12, simMargin: 0.3 };
+// The tests switch the look-ahead off where they play whole games, to stay quick.
+export const tuning = P;
+
 const GROUPS = new Set(['single', 'pair', 'triple', 'fullhouse']);
 
 const spot = (c) => `${c.rank}${c.suit}`;
@@ -139,7 +147,7 @@ function isTop(m, out, level) {
 
 const oneMoveLeft = (hand, level) => hand.length > 0 && allMoves(hand, level).some((m) => m.cards.length === hand.length);
 
-export function chooseMove(g, seat) {
+function pick(g, seat, options) {
   const hand = g.hands[seat];
   const level = g.level;
   const counts = new Map();
@@ -161,20 +169,23 @@ export function chooseMove(g, seat) {
   const mate = partner(seat);
   const mateLeft = g.hands[mate].length;
 
+  const closes = (m, n) => !tier(m) && isTop(m, out, level) && after(m) <= n;
+
   if (!g.trick) {
     let best = null;
     let bestScore = -Infinity;
     for (const m of moves) {
       const left = mine - m.cards.length;
       if (left === 0) return m;
-      let score = m.cards.length * 2.2 - m.key * 0.9 - cost(m);
-      if (tier(m)) score -= 30;
+      let score = m.cards.length * P.len - m.key * P.key - cost(m);
+      if (tier(m)) score -= P.bombLead;
       const rest = after(m);
-      score -= (rest - (base - 1)) * WASTE_LEAD;
-      // Nothing but a bomb beats it and one or two plays are left after: take the lead back and go out.
-      if (!tier(m) && rest <= 2 && isTop(m, out, level)) score += 40;
-      else if (GROUPS.has(m.type) && m.key > 12 && rest > 2) score -= (m.key - 12) * HOLD_HIGH;
-      if (m.type === 'straight') score += m.key * 0.5 + loners(m) * 2.5 - 4;
+      score -= (rest - (base - 1)) * P.wasteLead;
+      // Nothing but a bomb beats it and one play is left after: take the lead back and go out.
+      const top = !tier(m) && isTop(m, out, level);
+      if (top && closes(m, P.closeRest)) score += P.topLead;
+      else if (GROUPS.has(m.type) && m.key > 12 && rest > 2) score -= (m.key - 12) * P.hold;
+      if (m.type === 'straight') score += (m.key * 0.5 + loners(m) * 2.5 - 4) * P.straight;
       if (left <= 10 && oneMoveLeft(hand.filter((c) => !m.cards.includes(c)), level)) score += tier(m) ? 60 : 25;
       if (m.type === 'single') {
         if (mateLeft === 1) score = 60 - m.key;
@@ -185,6 +196,7 @@ export function chooseMove(g, seat) {
         else if (rivalMin === 2) score -= 12;
       }
       if (score > bestScore) { bestScore = score; best = m; }
+      if (options) options.push({ m, score });
     }
     return best;
   }
@@ -195,23 +207,24 @@ export function chooseMove(g, seat) {
   if (!legal.length) return null;
   const finish = legal.find((m) => m.cards.length === mine);
   if (finish) return finish;
-  const rank = (m) => m.key + cost(m) + waste(m) * WASTE_FOLLOW;
+  const rank = (m) => m.key + cost(m) + waste(m) * P.wasteFollow;
   const plain = legal.filter((m) => !tier(m)).sort((a, b) => rank(a) - rank(b));
   const bombs = legal.filter((m) => tier(m)).sort((a, b) => tier(a) - tier(b) || a.key - b.key);
   const cheap = plain[0];
+  if (options) for (const m of [cheap, plain[1], bombs[0], null]) if (m !== undefined) options.push({ m, score: 0 });
 
   if (by === mate) {
     if (tier(cur) || mateLeft <= 3) return null;
-    const small = cheap && cur.key <= 9 && cheap.key <= 13 && cost(cheap) === 0 && cheap.cards.length <= 3;
+    const small = P.overMate && cheap && cur.key <= 9 && cheap.key <= 13 && cost(cheap) === 0 && cheap.cards.length <= 3;
     return small ? cheap : null;
   }
 
   const theirs = g.hands[by].length;
   // Close to out: win the trick with a play nothing but a bomb beats, then finish.
-  const closer = plain.find((m) => after(m) <= 2 && isTop(m, out, level));
+  const closer = plain.find((m) => closes(m, P.closeRest));
   if (closer) return closer;
-  const urgent = theirs <= 8 || rivalMin <= 6 || mine <= 8 || base <= 3 || (cur.cards.length >= 5 && mine <= 15);
-  if (cheap && cost(cheap) < 14) {
+  const urgent = theirs <= P.bombTheirs || rivalMin <= P.bombRival || mine <= P.bombMine || base <= 3 || (cur.cards.length >= 5 && mine <= 15);
+  if (cheap && cost(cheap) < P.followCap) {
     const early = theirs > 12 && mine > 12;
     const spendsTop = cheap.key >= LEVEL_POWER && cheap.cards.length <= 2 && cur.key < 10;
     return early && spendsTop ? null : cheap;
@@ -219,4 +232,84 @@ export function chooseMove(g, seat) {
   if (urgent && bombs.length) return bombs[0];
   if (urgent && cheap) return cheap;
   return null;
+}
+
+/* ---------- looking ahead: play the hand out before choosing ---------- */
+
+// A small repeatable random source, seeded from the position, so the same position gets the same answer.
+function dice(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function copyGame(g, hands) {
+  const c = Object.create(Object.getPrototypeOf(g));
+  for (const [k, v] of Object.entries(g)) c[k] = Array.isArray(v) ? [...v] : v;
+  c.hands = hands;
+  return c;
+}
+
+// The cards this seat cannot see, dealt out at random to the other seats in the numbers they hold.
+function guess(g, seat, rnd) {
+  const pool = [];
+  for (let s = 0; s < 4; s += 1) if (s !== seat) pool.push(...g.hands[s]);
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rnd() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  let at0 = 0;
+  return g.hands.map((h, s) => {
+    if (s === seat) return [...h];
+    const part = pool.slice(at0, at0 + h.length);
+    at0 += h.length;
+    return part;
+  });
+}
+
+function playOut(c, seat) {
+  let guard = 0;
+  while (c.phase === 'play' && guard < 600) {
+    guard += 1;
+    const s = c.turn;
+    const m = pick(c, s);
+    if (m) c.play(s, m.cards.map((x) => x.id), m.type, m.key);
+    else c.pass(s);
+  }
+  if (!c.result) return 0;
+  return c.result.team === team(seat) ? c.result.gain : -c.result.gain;
+}
+
+export function chooseMove(g, seat) {
+  const options = P.sims ? [] : null;
+  const first = pick(g, seat, options);
+  const hand = g.hands[seat];
+  if (!P.sims || hand.length > P.simCards || !options.length) return first;
+  if (first && first.cards.length === hand.length) return first;
+  const same = (a, b) => a === b || (a && b && a.type === b.type && a.key === b.key && a.cards.length === b.cards.length && a.cards.every((c, i) => c === b.cards[i]));
+  const ranked = options.sort((a, b) => b.score - a.score);
+  const tries = [first];
+  for (const o of ranked) {
+    if (tries.length >= P.simK + (g.trick ? 1 : 0)) break;
+    if (!tries.some((t) => same(t, o.m))) tries.push(o.m);
+  }
+  if (tries.length < 2) return first;
+  const rnd = dice(hand.reduce((n, c) => (n * 31 + c.id * 7 + 3) | 0, g.hands.reduce((n, h) => n * 29 + h.length, 17)));
+  const sums = tries.map(() => 0);
+  for (let r = 0; r < P.sims; r += 1) {
+    const world = guess(g, seat, rnd);
+    tries.forEach((m, i) => {
+      const c = copyGame(g, world.map((h) => [...h]));
+      if (m) c.play(seat, m.cards.map((x) => x.id), m.type, m.key);
+      else c.pass(seat);
+      sums[i] += playOut(c, seat);
+    });
+  }
+  let best = 0;
+  for (let i = 1; i < tries.length; i += 1) if (sums[i] > sums[best]) best = i;
+  return (sums[best] - sums[0]) / P.sims > P.simMargin ? tries[best] : first;
 }

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GuandanTable } from '../public/guandan-table.js';
+import { tuning } from '../public/guandan-bot.js';
+
+tuning.sims = 0; // the look-ahead has its own test; whole games here run on the rules alone
 import { Guandan, legalMoves } from '../public/guandan-engine.js';
 
 const seeded = (seed) => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };

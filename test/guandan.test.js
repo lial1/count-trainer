@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Guandan, sortHand, classify, readingsFor, beats, allMoves, returnable, payable, buildDeck, team, partner, nextSeat, power, isWild, RJ, BJ, duelGain } from '../public/guandan-engine.js';
-import { chooseMove, turnsToEmpty } from '../public/guandan-bot.js';
+import { chooseMove, turnsToEmpty, tuning } from '../public/guandan-bot.js';
+
+const SIMS = tuning.sims;
+tuning.sims = 0; // whole games below run on the rules alone; one test further down turns it back on
 
 const seeded = (seed) => () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
 const RANK = { J: 11, Q: 12, K: 13, A: 14, BJ: 16, RJ: 17 };
@@ -469,7 +472,7 @@ test('a bot close to out wins the trick with a card nothing beats, then finishes
   const g = new Guandan(seeded(5), { humans: [] });
   const give = (seat, str) => { g.hands[seat] = cards(str); };
   g.level = 2;
-  give(0, 'RJ 4S 6S 6D');
+  give(0, 'RJ 6S 6D');
   give(1, '9S 9D 10S JD QS');
   give(2, '3S 3D 8C');
   give(3, 'KS AD 7C 7D');
@@ -500,4 +503,27 @@ test('a wild that can stand for more than one card lets the player pick the lowe
   g.turn = 0;
   g.hands[0] = cards('3S 3D 4C 4S 6H KS');
   assert.equal(g.play(0, g.hands[0].slice(0, 5).map((c) => c.id), 'fullhouse').key, 4, 'no pick means the highest');
+});
+
+test('a bot that looks ahead plays hands to the end without breaking a rule, and gives the same answer twice', () => {
+  tuning.sims = SIMS;
+  try {
+    for (const seed of [3, 8]) {
+      const g = new Guandan(seeded(seed), { humans: [] });
+      let moves = 0;
+      while (g.phase === 'play') {
+        const seat = g.turn;
+        const m = chooseMove(g, seat);
+        const again = chooseMove(g, seat);
+        assert.deepEqual(again && again.cards.map((c) => c.id), m && m.cards.map((c) => c.id));
+        if (m) g.play(seat, m.cards.map((c) => c.id), m.type, m.key);
+        else g.pass(seat);
+        moves += 1;
+        assert.ok(moves < 2000);
+      }
+      assert.equal(new Set(g.result.order).size, 4);
+    }
+  } finally {
+    tuning.sims = 0;
+  }
 });
