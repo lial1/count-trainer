@@ -8,6 +8,9 @@ import { allMoves, beats, isWild, partner, power, team, tier, ACE, LEVEL_POWER, 
 // Picked by playing these bots against the ones before them (12/28).
 const WASTE_LEAD = 10;
 const WASTE_FOLLOW = 4;
+// Kings, aces, level cards and jokers win the lead back later. Opening with them while the hand is
+// still long gives that up, so each step above a queen costs this much on a lead.
+const HOLD_HIGH = 4;
 
 const GROUPS = new Set(['single', 'pair', 'triple', 'fullhouse']);
 
@@ -170,6 +173,7 @@ export function chooseMove(g, seat) {
       score -= (rest - (base - 1)) * WASTE_LEAD;
       // Nothing but a bomb beats it and one or two plays are left after: take the lead back and go out.
       if (!tier(m) && rest <= 2 && isTop(m, out, level)) score += 40;
+      else if (GROUPS.has(m.type) && m.key > 12 && rest > 2) score -= (m.key - 12) * HOLD_HIGH;
       if (m.type === 'straight') score += m.key * 0.5 + loners(m) * 2.5 - 4;
       if (left <= 10 && oneMoveLeft(hand.filter((c) => !m.cards.includes(c)), level)) score += tier(m) ? 60 : 25;
       if (m.type === 'single') {

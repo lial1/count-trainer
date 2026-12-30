@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-30
+- Guandan computer players hold kings, aces, level cards and jokers back on a lead (guandan-bot.js, `HOLD_HIGH` 4 a step above a queen, on singles, pairs, triples and full houses, off when it is the closing play). Asked in the group chat: bots opened with AAAQQ while holding a low full house. Cause: the low one would break a straight flush the bot keeps, and the lead score then fell to the ace full house. Over 400 computer hands, ace or higher full houses led with 16+ cards in hand: 16 before, 4 after. New vs old over 800 games: 50.5% of games, 50.4% of hands (even, so a change in style, not strength).
+
 ## 2026-12-29
 - Back to the original UI. Eric pushed a redesign (the "Jade edition", 12 commits) to main on 12/29; the group liked the original better, so one commit puts the tree back to 2b41626. Nothing was erased: his work is in the history, on the `jade-reactions` branch and on his own site (true-count-jade.vercel.app). The README is the original again, so it no longer links his site.
 - Table color (from his version, rebuilt for this UI): Settings on all three games has a Table color pick, Jade green (the default, unchanged), Antique gold, Ink blue, Red sandalwood. It changes the felt and the dark background shades through `:root[data-theme]` in styles.css. Saved in the browser as `tc-theme`, shared by the three games; a one line script in each page's head sets it before the first paint. New `public/theme.js`.
