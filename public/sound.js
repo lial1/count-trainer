@@ -138,6 +138,7 @@ const SOUNDS = {
   lose(t) { tone(t, 220, 0.25, 0.12, 'triangle'); tone(t + 0.12, 165, 0.3, 0.1, 'triangle'); },
   push(t) { tone(t, 520, 0.12, 0.08); },
   bomb: boom,
+  emote(t) { tone(t, 880, 0.13, 0.065); tone(t + 0.09, 1320, 0.18, 0.04); },
   turn(t) { tone(t, 990, 0.12, 0.08); tone(t + 0.12, 1320, 0.16, 0.07); },
 };
 

@@ -6,6 +6,7 @@ import { handValue } from './engine.js';
 import { TableGame, money, cleanConfig, DEFAULTS, MAX_BUY_IN } from './table-engine.js';
 import { openRoom, newKey, validKey } from './net.js';
 import { play, soundPrefs, setSound } from './sound.js';
+import { themeField } from './theme.js';
 
 const $ = (id) => document.getElementById(id);
 const SUIT = { spades: '♠', hearts: '♥', diamonds: '♦', clubs: '♣' };
@@ -655,6 +656,7 @@ function openSettings() {
   const p = soundPrefs();
   const opt = (v, label) => `<option value="${v}" ${animMode === v ? 'selected' : ''}>${label}</option>`;
   $('setBody').innerHTML = `
+    ${themeField()}
     <label class="field">Sound<input type="checkbox" id="sOn" ${p.on ? 'checked' : ''}></label>
     <label class="field">Volume<input type="range" id="sVol" min="0" max="1" step="0.05" value="${p.volume}" style="accent-color:var(--brass)"></label>
     <label class="field">Animations<select id="sAnim">${opt('full', 'Full, with peels')}${opt('quick', 'Quick')}${opt('off', 'Off')}</select></label>`;

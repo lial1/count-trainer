@@ -209,3 +209,17 @@ select.in { appearance: auto; }
 .side-list .tally-row { padding: 8px 0; border-bottom: 1px solid var(--line); line-height: 1.45; }
 .gd-seat[hidden] { display: none; }
 .gd.picking .gd-rail { display: none; }
+
+/* emotes: a name is a button, the picker opens under it, and the one sent flies across the felt */
+.gd-name[role=button] { cursor: pointer; touch-action: manipulation; border-radius: 6px; }
+.gd-name[role=button]:hover, .gd-name[role=button]:focus-visible { color: var(--brass); outline: none; }
+.emotes, .flying { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); font: 14px var(--sans); box-shadow: 0 10px 28px rgba(0,0,0,.5); }
+.emotes:popover-open { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; position: fixed; inset: auto; margin: 0; padding: 10px; width: min(330px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.emotes b { grid-column: 1 / -1; padding: 2px 4px 8px; font: 600 15px var(--serif); color: var(--brass); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emotes button { display: grid; justify-items: center; gap: 2px; padding: 7px 0; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 11px var(--sans); cursor: pointer; }
+.emotes button:hover:not(:disabled), .emotes button:focus-visible { background: var(--panel-2); color: var(--ink); outline: none; }
+.emotes button:disabled { opacity: .4; cursor: default; }
+.emotes button span { color: var(--ink); font-size: 14px; }
+.emotes svg, .flying svg { width: 30px; fill: rgba(220,183,101,.14); stroke: var(--brass); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.flying { position: fixed; z-index: 9999; translate: -50% -50%; width: 140px; padding: 9px; text-align: center; font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
+.flying svg { display: block; width: 40px; margin: 0 auto 5px; }

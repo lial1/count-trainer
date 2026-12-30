@@ -7,6 +7,8 @@ import { GuandanTable, cleanName, cleanText, TIMERS, TOPS, BANKS, GRACE, RETURN_
 import { openRoom, newKey, validKey } from './net.js';
 import { makeIdentity, tagOf, sharedKey, seal, unseal } from './seal.js';
 import { play as sfx, soundPrefs, setSound } from './sound.js';
+import { themeField } from './theme.js';
+import { profile, receive, relay, emotePrefs, setEmotes } from './emotes.js';
 
 const PLACES = ['1st', '2nd', '3rd', 'last'];
 const SUIT = { S: '♠', H: '♥', D: '♦', C: '♣' };
@@ -269,6 +271,7 @@ async function onHostMsg(m) {
     if (fresh || away) publish(false);
     return;
   }
+  if (msg.t === 'emote') { react(who, msg); return; }
   // A move is sent again until we answer it, so one that already went through is only answered again.
   const id = typeof msg.id === 'string' ? msg.id.slice(0, 24) : '';
   if (id && S.acks.get(who) === id) {
@@ -352,6 +355,7 @@ async function onGuestMsg(topic, m) {
   if (!S.hostSecret) return;
   let msg;
   try { msg = await unseal(S.hostSecret, m); } catch { return; }
+  if (msg.t === 'emote') { receive(msg, tableView()); return; }
   if (msg.t === 'you') {
     if (S.pending && msg.ack === S.pending.msg.id) settle();
     if (msg.at < S.youAt) return;
@@ -402,8 +406,25 @@ async function send(msg, quiet = false) {
   S.room.publish('in', { pub: S.id.pub, ...sealed });
 }
 
+// What an emote needs from the table: who sits where, their names, and where they are on screen.
+function tableView() {
+  return {
+    seats: S.view?.g && S.view.seats,
+    name: (s) => nameOf(S.view, s),
+    anchor: (s) => (playing() && rel(s) === 0 ? $('hand') : $(`seat${rel(s)}`) || $('status')),
+  };
+}
+
+// Host: an emote from someone at the table goes out to everyone, players and watchers.
+function react(who, msg) {
+  relay(S.table.seatOf(who), msg, tableView(), (event) => {
+    for (const id of S.peers.keys()) if (S.table.player(id)) tell(id, event);
+  });
+}
+
 // A move by whoever is at this browser.
 function act(msg) {
+  if (S.role === 'host' && msg.t === 'emote') { react(pid, msg); return; }
   if (S.role === 'host') {
     try { apply(pid, msg); } catch (e) { flash(e.message); return; }
     publish();
@@ -735,6 +756,8 @@ function renderSeats(v) {
     seat.classList.toggle('away', Boolean(p && !p.online));
     const name = el('div', 'gd-name', p?.name || '');
     if (playing() && r === 2 && !duel()) name.append(el('small', '', 'partner'));
+    // A player taps a name to send that seat an emote.
+    if (p && playing()) profile(name, s, nameOf(v, s), act);
     seat.append(name);
     const place = g.finished.indexOf(s);
     if (g.banks && p && !p.bot && place < 0 && g.phase !== 'done' && g.phase !== 'over') {
@@ -1156,6 +1179,9 @@ function openSettings() {
   const opt = (vals, cur, fmt) => vals.map((x) => `<option value="${x}" ${x === cur ? 'selected' : ''}>${fmt(x)}</option>`).join('');
   const inGame = v?.phase === 'game';
   $('setBody').innerHTML = `
+    ${themeField()}
+    <div class="field"><label for="setEmotes">Emotes</label><input type="checkbox" id="setEmotes" ${emotePrefs().show ? 'checked' : ''}></div>
+    <div class="field"><label for="setEmoteSound">Emote sound</label><input type="checkbox" id="setEmoteSound" ${emotePrefs().sound ? 'checked' : ''}></div>
     <div class="field"><label for="setSound">Sound</label><input type="checkbox" id="setSound" ${prefs.on ? 'checked' : ''}></div>
     <div class="field"><label for="setVol">Volume</label><input type="range" id="setVol" min="0" max="1" step="0.05" value="${prefs.volume}"></div>
     ${isHost() && inGame && !v.cfg.bank ? `<div class="field"><label for="setTimer">Turn timer</label><select id="setTimer">${opt(TIMERS, v.cfg.timer, (x) => (x ? `${x} seconds` : 'Off'))}</select></div>` : ''}
@@ -1225,6 +1251,8 @@ document.addEventListener('change', (e) => {
   else if (t.id === 'cfgLog' || t.id === 'setLog') act({ t: 'cfg', cfg: { log: t.checked } });
   else if (t.id === 'cfgBots') act({ t: 'cfg', cfg: { bots: t.checked } });
   else if (t.id === 'setSound') setSound({ on: t.checked });
+  else if (t.id === 'setEmotes') setEmotes({ show: t.checked });
+  else if (t.id === 'setEmoteSound') setEmotes({ sound: t.checked });
   else if (t.id === 'setVol') { setSound({ volume: Number(t.value) }); sfx('deal'); }
 });
 
@@ -1250,7 +1278,7 @@ window.addEventListener('keydown', (e) => {
   const g = S.view?.g;
   if (!g || S.view.phase !== 'game' || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
   // Typing a message is not a move: P would pass.
-  if (e.target.closest?.('input, textarea, select')) return;
+  if (e.target.closest?.('input, textarea, select, .emotes, [role=button]')) return;
   const k = e.key.toLowerCase();
   if (k === 'enter') {
     if (e.target.closest?.('button.act, button.ghost, input, select')) return;

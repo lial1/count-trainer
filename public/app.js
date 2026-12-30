@@ -3,6 +3,8 @@ import {
   explain, explainBet, handValue, ruleName, signed, upLabel, makeDrill, gradeDrill,
 } from './engine.js';
 
+import { themeField } from './theme.js';
+
 const PEN_POOL = [0.5, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9];
 const STORE = 'true-count-v1';
 const STAGGER = 150;
@@ -418,6 +420,7 @@ function renderSettings() {
     `<option value="${v}" ${settings.every === v ? 'selected' : ''}>${l}</option>`).join('');
   const midRound = game.phase === 'play' || game.phase === 'insurance';
   $('settingsBody').innerHTML = `
+    ${themeField()}
     <label class="field">Decks per shoe<select id="setDecks">${deckOptions}</select></label>
     <label class="field">Deck penetration<select id="setPen">${penOptions}</select></label>
     <label class="field">Count check<select id="setEvery">${everyOptions}</select></label>
