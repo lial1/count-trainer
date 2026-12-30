@@ -1,4 +1,3 @@
-import { faceArt, fan } from './deck.js';
 // Home game: one browser is the bank and runs the table. Players talk to it through two free
 // public MQTT brokers, end-to-end encrypted with a key that only lives in the invite link (net.js).
 // Plain web traffic, so it works on cell data and strict Wi-Fi where direct browser links fail.
@@ -9,6 +8,8 @@ import { openRoom, newKey, validKey } from './net.js';
 import { play, soundPrefs, setSound } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
+const SUIT = { spades: '♠', hearts: '♥', diamonds: '♦', clubs: '♣' };
+const TEXT = '︎';
 const ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const LABELS = { hit: ['Hit', 'H'], stand: ['Stand', 'S'], double: ['Double', 'D'], split: ['Split', 'P'], surrender: ['Surrender', 'R'] };
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
@@ -93,15 +94,15 @@ function lobbyCreate() {
   const opt = (vals, cur, fmt) => vals.map((v) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${fmt(v)}</option>`).join('');
   $('lobbyCard').innerHTML = `
     <form id="createForm">
-      <div class="eyebrow">03 &nbsp; / &nbsp; 好友局</div><h2>Home game</h2>
-      <p class="lede">Host a private blackjack table as the bank. Invite friends once you’re ready.</p>
+      <h2>New game</h2>
+      <p class="lede">Private blackjack with friends. You're the bank. Send the link, approve who sits, settle up after.</p>
       <label for="cName">Your name</label>
       <input class="in" id="cName" maxlength="20" autocomplete="nickname" value="${esc(last.bankName && last.bankName !== 'Bank' ? last.bankName : '')}" placeholder="Your name" required>
       <div class="grid2">
         <div><label for="cMin">Min bet</label><div class="money-in"><input class="in" id="cMin" inputmode="numeric" value="${cfg.minBet}"></div></div>
         <div><label for="cMax">Max bet</label><div class="money-in"><input class="in" id="cMax" inputmode="numeric" value="${cfg.maxBet}"></div></div>
       </div>
-      <details><summary>Table rules & limits</summary><label for="cStop">Stop loss · closes the table at this loss</label>
+      <label for="cStop">Stop loss (table closes when the bank is down this much)</label>
       <div class="money-in"><input class="in" id="cStop" inputmode="numeric" value="${cfg.stopLoss}"></div>
       <div class="grid2">
         <div><label for="cDecks">Decks</label><select class="in" id="cDecks">${opt([1, 2, 4, 6, 8], cfg.decks, (d) => `${d} deck${d > 1 ? 's' : ''}`)}</select></div>
@@ -109,7 +110,7 @@ function lobbyCreate() {
       </div>
       <label for="cSeats">Max players</label><select class="in" id="cSeats">${opt([1, 2, 3, 4, 5, 6], cfg.maxPlayers, (n) => `${n} player${n > 1 ? 's' : ''}`)}</select>
       <label class="check-row"><input type="checkbox" id="cSurr" ${cfg.surrender ? 'checked' : ''}> Late surrender</label>
-      <label class="check-row"><input type="checkbox" id="cH17" ${cfg.h17 ? 'checked' : ''}> Dealer hits soft 17</label></details>
+      <label class="check-row"><input type="checkbox" id="cH17" ${cfg.h17 ? 'checked' : ''}> Dealer hits soft 17</label>
       <button class="act primary" type="submit">Create game</button>
       <p class="err" id="createErr"></p>
     </form>`;
@@ -254,8 +255,9 @@ function flash(text) {
 }
 
 function faceInner(card) {
-
-  return faceArt(card.rank,card.suit);
+  const s = SUIT[card.suit] + TEXT;
+  const corner = `<b>${card.rank}</b><i>${s}</i>`;
+  return `<span class="corner">${corner}</span><span class="pip">${s}</span><span class="corner flip">${corner}</span>`;
 }
 
 // Works out which cards are new or newly face up since the last update, and gives each a start time:
@@ -318,7 +320,7 @@ function cardHtml(key, card, { side = false, peel = null } = {}) {
     html = `<div class="card back ${kind === 'deal' ? 'new' : ''}" style="${d}" role="img" aria-label="Face down card"></div>`;
   } else {
     const red = card.suit === 'hearts' || card.suit === 'diamonds' ? 'red' : '';
-    const label = `data-suit="${card.suit}" role="img" aria-label="${card.rank} of ${card.suit}"`;
+    const label = `role="img" aria-label="${card.rank} of ${card.suit}"`;
     if (kind === 'peel' || kind === 'quick') {
       html = `<div class="card ${red} turning" ${label}>${faceInner(card)}<div class="peel-back ${kind}" style="${d}"></div></div>`;
     } else {
@@ -653,8 +655,8 @@ function openSettings() {
   const p = soundPrefs();
   const opt = (v, label) => `<option value="${v}" ${animMode === v ? 'selected' : ''}>${label}</option>`;
   $('setBody').innerHTML = `
-    <label class="field">Sound effects<input type="checkbox" id="sOn" ${p.on ? 'checked' : ''}></label>
-    <label class="field">Effects volume<input type="range" id="sVol" min="0" max="1" step="0.05" value="${p.volume}" style="accent-color:var(--brass)"></label>
+    <label class="field">Sound<input type="checkbox" id="sOn" ${p.on ? 'checked' : ''}></label>
+    <label class="field">Volume<input type="range" id="sVol" min="0" max="1" step="0.05" value="${p.volume}" style="accent-color:var(--brass)"></label>
     <label class="field">Animations<select id="sAnim">${opt('full', 'Full, with peels')}${opt('quick', 'Quick')}${opt('off', 'Off')}</select></label>`;
   $('setDlg').showModal();
 }

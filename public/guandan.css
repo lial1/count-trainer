@@ -109,7 +109,7 @@
 .lobby-card .waiting, .lobby-card .cfg { margin: 14px 0 0; }
 .in { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: 500 16px var(--sans); }
 select.in { appearance: auto; }
-.lobby-card .teams { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 16px; }
+.teams { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 16px; }
 .team { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); }
 .team h3 { margin: 0 0 2px; text-align: center; font: 600 16px var(--serif); color: var(--brass); letter-spacing: .06em; text-transform: uppercase; }
 .slot { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 46px; padding: 6px 8px 6px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); font-weight: 600; }

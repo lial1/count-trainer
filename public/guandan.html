@@ -9,12 +9,8 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='6' y='2' width='20' height='28' rx='3' fill='%23fbf6ea'/><text x='16' y='23' font-size='18' text-anchor='middle' fill='%23a3211b'>%E2%99%A5</text></svg>">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="guandan.css">
-<link rel="stylesheet" href="arcade.css">
-  <link rel="stylesheet" href="minimal.css">
-  <script type="module" src="arcade.js"></script>
 </head>
-<body class="teams">
-
+<body>
   <header class="top">
     <h1><a href="./" class="home">True Count</a> <span class="sub">Guandan</span></h1>
     <div class="top-actions">
@@ -103,7 +99,7 @@
     <p>The host can set the table to two players. The deck is still cut into four hands of 27. Each player looks at two of them and plays one, so your opponent holds one of the two hands you never saw. The hand ends when one player is out. The winner goes up 1 level, 2 if the loser still holds 5 cards or more, 3 if 10 or more. Tribute and the ace rule work the same way.</p>
   </dialog>
 
-  <script src="assets/mqtt.min.js"></script>
+  <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
   <script type="module" src="guandan.js"></script>
 </body>
 </html>

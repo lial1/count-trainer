@@ -4,36 +4,73 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>True Count</title>
-  <meta name="description" content="Play Guandan, train at blackjack or host a table with friends.">
+  <meta name="description" content="Practice Hi-Lo card counting at a solo blackjack table, with every deviation explained.">
   <meta name="theme-color" content="#0d1412">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='6' y='2' width='20' height='28' rx='3' fill='%23fbf6ea'/><text x='16' y='23' font-size='18' text-anchor='middle' fill='%23a3211b'>%E2%99%A5</text></svg>">
   <link rel="stylesheet" href="styles.css">
-<link rel="stylesheet" href="arcade.css">
-  <link rel="stylesheet" href="minimal.css">
-  <script type="module" src="arcade.js"></script>
 </head>
-<body class="start">
-<header class="top"><h1>True Count</h1></header>
-<main class="entry">
-  <div class="art" aria-hidden="true"></div>
-  <section class="directory" aria-labelledby="choose">
-    <h2 class="eyebrow" id="choose">Select game</h2>
-    <a href="guandan.html" class="mode-link">
-      <svg viewBox="0 0 64 64" aria-hidden="true">
-        <path d="M26 48 9 19l13-7m16 36 17-29-13-7M15 50 1 31l7-5m41 24 14-19-7-5"/>
-        <path d="M24 7h16v41H24z"/><path fill="currentColor" stroke="none" d="m32 18 6 9-6 9-6-9z"/>
-        <path d="M22 55h20"/>
-      </svg>
-      <div><small>01 &nbsp; / &nbsp; 掼蛋</small><strong>Guandan</strong><span>2v2, duel or bot practice</span></div>
-    </a>
-    <a href="trainer.html" class="mode-link">
-      <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M7 49h50M13 40V26m12 14V14m12 26V23m12 17V9M8 20h10m26 20h10M32 30h10M20 18h10" /></svg>
-      <div><small>02 &nbsp; / &nbsp; 训练</small><strong>Trainer</strong><span>Solo blackjack &amp; Hi-Lo drills</span></div>
-    </a>
-    <a href="play.html" class="mode-link">
-      <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M4 29 32 6l28 23M12 26v29h40V26"/><path fill="currentColor" stroke="none" d="M32 45 21 34v-6l4-4h4l3 3 3-3h4l4 4v6z"/></svg>
-      <div><small>03 &nbsp; / &nbsp; 好友局</small><strong>Home game</strong><span>Private blackjack with friends</span></div>
-    </a>
-  </section>
-</main>
-</body></html>
+<body>
+  <header class="top">
+    <h1>True Count</h1>
+    <div class="top-actions">
+      <a class="ghost" href="play.html" style="text-decoration:none">Play online</a>
+      <a class="ghost" href="guandan.html" style="text-decoration:none">Guandan</a>
+      <button class="ghost" id="toggleCount" aria-pressed="false">Show count</button>
+      <button class="ghost" id="openDrill">Drill</button>
+      <button class="ghost" id="openLearn">Learn</button>
+      <button class="ghost" id="openSettings">Settings</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="play" aria-label="Blackjack table">
+      <div class="rail">
+        <div class="felt">
+          <div class="tray" id="tray" aria-label="Discard tray"></div>
+          <div class="shoe" id="shoe"></div>
+          <div class="countchip" id="countchip" hidden></div>
+
+          <div class="zone dealer" id="dealer"></div>
+
+          <svg class="arc" viewBox="0 0 600 120" aria-hidden="true">
+            <path id="arc1" d="M 40 14 Q 300 104 560 14" fill="none"/>
+            <path id="arc2" d="M 90 46 Q 300 118 510 46" fill="none"/>
+            <text class="arc-main"><textPath href="#arc1" startOffset="50%" text-anchor="middle">BLACKJACK PAYS 3 TO 2</textPath></text>
+            <text class="arc-sub"><textPath href="#arc2" startOffset="50%" text-anchor="middle">DEALER STANDS ON ALL 17s</textPath></text>
+          </svg>
+
+          <div class="zone player" id="player"></div>
+        </div>
+      </div>
+      <div class="controls" id="controls"></div>
+    </section>
+
+    <aside class="coach" aria-label="Coach">
+      <div class="scores" id="scores"></div>
+      <div class="feed" id="feed" aria-live="polite"></div>
+    </aside>
+  </main>
+
+  <dialog id="learn" class="sheet wide">
+    <div class="sheet-head"><h2>How to count</h2><button class="ghost" data-close>Close</button></div>
+    <div id="learnBody"></div>
+  </dialog>
+
+  <dialog id="drill" class="sheet wide">
+    <div class="sheet-head"><h2>Deviation drill</h2><span class="drill-score" id="drillScore"></span><button class="ghost" data-close>Close</button></div>
+    <div id="drillBody"></div>
+  </dialog>
+
+  <dialog id="settings" class="sheet">
+    <div class="sheet-head"><h2>Settings</h2><button class="ghost" data-close>Close</button></div>
+    <div id="settingsBody"></div>
+  </dialog>
+
+  <dialog id="shoeEnd" class="sheet">
+    <div class="sheet-head"><h2>Cut card reached</h2></div>
+    <div id="shoeEndBody"></div>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
