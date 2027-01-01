@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Guandan</title>
-  <meta name="description" content="Play Guandan, the four player Chinese climbing card game, online with friends.">
+  <title>Throwing Eggs (Guandan)</title>
+  <meta name="description" content="Throwing Eggs is Guandan, the team card game from China. Play free online with friends or against computer players, four players or 1v1.">
   <meta name="theme-color" content="#0d1412">
   <script>try { document.documentElement.dataset.theme = localStorage.getItem('tc-theme') || 'jade'; } catch { /* private window */ }</script>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='6' y='2' width='20' height='28' rx='3' fill='%23fbf6ea'/><text x='16' y='23' font-size='18' text-anchor='middle' fill='%23a3211b'>%E2%99%A5</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2C10 2 5 12 5 19a11 11 0 0 0 22 0C27 12 22 2 16 2z' fill='%23fbf6ea' stroke='%23dcb765' stroke-width='1.5'/><text x='16' y='25' font-size='14' text-anchor='middle' fill='%23a3211b'>%E2%99%A5</text></svg>">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="guandan.css">
 </head>
 <body>
   <header class="top">
-    <h1><a href="./" class="home">True Count</a> <span class="sub">Guandan</span></h1>
+    <h1><a href="./" class="home">Throwing Eggs</a> <span class="sub">Guandan</span></h1>
     <div class="top-actions">
       <button class="ghost" id="openSide" hidden>Chat</button>
       <button class="ghost" id="openRules">Rules</button>
@@ -74,7 +74,8 @@
   </dialog>
 
   <dialog id="rules" class="sheet wide">
-    <div class="sheet-head"><h2>How Guandan works</h2><button class="ghost" data-close>Close</button></div>
+    <div class="sheet-head"><h2>How to play</h2><button class="ghost" data-close>Close</button></div>
+    <p>Throwing Eggs is the English name of Guandan (say "gwan-dahn"), a team card game from China.</p>
     <p>Four players, two teams. Your partner sits across from you. Two decks with all four jokers, 27 cards each. Get rid of your cards before the other team does. Play goes counterclockwise, so the player on your right goes after you.</p>
     <h3>A turn</h3>
     <p>The leader plays any combination. Everyone after has to beat it with a higher one of the same kind, drop a bomb, or pass. When everyone else passes, the last player to play leads again. If that player is already out of cards, their partner leads.</p>

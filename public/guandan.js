@@ -131,12 +131,15 @@ function card(html) {
   $('lobbyCard').innerHTML = html;
 }
 
+// The name over the lobby: an egg with the wild heart on it.
+const BRAND = `<h2 class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2C10 2 5 12 5 19a11 11 0 0 0 22 0C27 12 22 2 16 2z"/><text x="16" y="25" text-anchor="middle">♥</text></svg>Throwing Eggs</h2>`;
+
 function nameCard(mode) {
   const name = cleanName(store.get(NAME_KEY));
   card(`
     <form id="nameForm" data-mode="${mode}">
-      <h2>Guandan</h2>
-      <p class="lede">${mode === 'create' ? 'Four players in two teams, or 1v1. Start a table and send your friends the link.' : 'You have been invited to a table.'}</p>
+      ${BRAND}
+      <p class="lede">${mode === 'create' ? 'Guandan, the team card game from China. Four players in two teams, or 1v1. Start a table and send your friends the link.' : 'You have been invited to a table.'}</p>
       <label for="nameIn">Your name</label>
       <input class="in" id="nameIn" maxlength="16" autocomplete="nickname" value="${esc(name)}" placeholder="Your name" required>
       <button class="act primary" type="submit">${mode === 'create' ? 'Create table' : 'Join table'}</button>
@@ -452,7 +455,7 @@ function draw() {
   $('openSettings').hidden = !v;
   $('openSide').hidden = !v;
   drawSide();
-  if (!v) { card('<h2>Guandan</h2><p class="lede">Connecting to the table…</p>'); return; }
+  if (!v) { card(`${BRAND}<p class="lede">Connecting to the table…</p>`); return; }
   if (v.phase === 'lobby') renderLobby(v);
   else {
     S.lobbySig = '';
@@ -502,7 +505,7 @@ function renderLobby(v) {
     <label class="check-row"><input type="checkbox" id="cfgBots" ${v.cfg.bots ? 'checked' : ''}> ${v.cfg.duel ? 'Computer player in the empty seat' : 'Computer players in empty seats'}</label>`
     : `<p class="lede cfg">${cfgLine(v.cfg)}</p>`;
   $('lobbyCard').innerHTML = `
-    <h2>Guandan</h2>
+    ${BRAND}
     <div class="teams">
       <div class="team"><h3>${v.cfg.duel ? 'Player 1' : 'Team 1'}</h3>${slot(0)}${v.cfg.duel ? '' : slot(2)}</div>
       <div class="team"><h3>${v.cfg.duel ? 'Player 2' : 'Team 2'}</h3>${slot(1)}${v.cfg.duel ? '' : slot(3)}</div>
