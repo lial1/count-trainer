@@ -131,8 +131,8 @@ function card(html) {
   $('lobbyCard').innerHTML = html;
 }
 
-// The name over the lobby: an egg with the wild heart on it.
-const BRAND = `<h2 class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2C10 2 5 12 5 19a11 11 0 0 0 22 0C27 12 22 2 16 2z"/><text x="16" y="25" text-anchor="middle">♥</text></svg>Throwing Eggs</h2>`;
+// The name over the lobby, under a sunny side up egg with a small smile (our own drawing).
+const BRAND = `<h2 class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path class="white" d="M16 3c5 0 7 3 10 6s5 6 4 11-5 8-11 9-12 0-15-5-3-9 0-13 6-8 12-8z"/><circle class="yolk" cx="16" cy="17" r="7.5"/><circle class="shine" cx="12.6" cy="13" r="1.4"/><circle cx="13.4" cy="16.2" r=".9"/><circle cx="18.6" cy="16.2" r=".9"/><path class="smile" d="M13.6 19.2q2.4 2 4.8 0"/></svg>Throwing Eggs</h2>`;
 
 function nameCard(mode) {
   const name = cleanName(store.get(NAME_KEY));
