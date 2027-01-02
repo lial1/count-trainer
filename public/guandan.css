@@ -19,8 +19,11 @@
 .gd-seat.turn { border-color: var(--brass); background: rgba(220,183,101,.12); }
 .gd-name { font: 600 14px var(--serif); letter-spacing: .06em; text-transform: uppercase; }
 .gd-name small { display: block; font: 500 11px var(--sans); letter-spacing: 0; text-transform: none; text-align: center; opacity: .7; }
-/* Egg theme: the cards a seat still holds show as a sunny side up egg, with the count on the yolk. */
-.gd-back { display: grid; place-items: center; width: 42px; height: 38px; border-radius: 58% 42% 52% 48% / 46% 58% 42% 54%; background: radial-gradient(circle closest-side at 50% 52%, #ffc93a 0 56%, #f2a100 57% 62%, rgba(242,161,0,0) 64%), #fffdf4; box-shadow: 0 2px 4px rgba(0,0,0,.45), inset 0 -2px 0 #e9dfc6; color: #3a2a12; font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+/* The monogram: T and E on one stem, on the yolk of a fried egg. Tab icon, top bar, and the back of a seat's cards. */
+:root { --mono: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 3c5 0 7 3 10 6s5 6 4 11-5 8-11 9-12 0-15-5-3-9 0-13 6-8 12-8z' fill='%23fffdf4' stroke='%23e6d9b8'/><circle cx='16' cy='17' r='8.6' fill='%23ffc21f'/><path d='M10.6 12.6H20.6M14.6 12.6V21.4H20.6M14.6 17H19' fill='none' stroke='%233a2a12' stroke-width='1.9' stroke-linecap='square' stroke-linejoin='miter'/></svg>"); }
+.home::before { content: ""; display: inline-block; width: 1.15em; height: 1.15em; margin-right: .3em; vertical-align: -.22em; background: var(--mono) center / contain no-repeat; }
+.gd-back { display: grid; place-items: center; width: 30px; height: 42px; border-radius: 4px; border: 2px solid var(--card); background: repeating-linear-gradient(45deg, #7c1e1a 0 4px, #94302a 4px 8px); color: #fff; font-weight: 700; font-size: 15px; text-shadow: 0 1px 2px #000; font-variant-numeric: tabular-nums; }
+.gd-back:empty::after { content: ""; width: 22px; height: 22px; background: var(--mono) center / contain no-repeat; }
 .gd-place { padding: 2px 9px; border-radius: 10px; background: var(--brass); color: #2a1c08; font-weight: 700; font-size: 13px; }
 
 .gd-mid { grid-area: mid; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, minmax(calc(var(--cw) * 1.4 + 14px), auto)); grid-template-areas: "p2 p2" "p3 p1" "p0 p0"; align-content: space-between; gap: 0 8px; min-width: 0; }
@@ -78,7 +81,8 @@
   .gd-felt:has(.gd-seat.w[hidden]) .gd-seat.n { grid-column: 1 / -1; }
   .gd-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; letter-spacing: 0; text-transform: none; }
   .gd-name small { font-size: 10px; }
-  .gd-back { flex: none; width: 31px; height: 28px; font-size: 11px; }
+  .gd-back { flex: none; width: 22px; height: 30px; border-width: 1.5px; font-size: 13px; }
+  .gd-back:empty::after { width: 16px; height: 16px; }
   .gd-clock, .gd-place { flex: none; font-size: 12px; }
   .gd-mid { grid-template-rows: repeat(3, minmax(calc(var(--cw) * 1.4 + 12px), auto)); gap: 0 6px; }
   /* A notice takes the place of the plays, so a long one makes the felt taller and covers nothing. */

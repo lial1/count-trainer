@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2027-01-01
+- Throwing Eggs monogram (Lia asked, same day): T and E on one stem (the T's bar is the E's top arm), on the yolk of a fried egg. It is the tab icon, sits before the name in the top bar, and is printed on the back of each seat's cards. The seats are red card backs again, not eggs (Lia: keep the cards as cards); the count still replaces the mark at 10 cards or fewer. The smiling egg stays in the lobby. `--mono` in guandan.css holds the drawing.
 - Throwing Eggs, sunny side up (Lia asked, same day): the egg marks are now a fried egg. Tab icon and a 64px lobby mark are an egg white with a yolk that has two dot eyes and a small smile (our own drawing, not a copy of any character). A seat's card count sits on the yolk of a small fried egg.
 - Guandan is now shown as "Throwing Eggs" (the literal meaning of the name), with Guandan kept as the subtitle, in the page title, the description and the rules, so the page can be shown to people in the US and still be found by the old name. URL is still `/guandan.html`; storage keys and code names are unchanged. Egg look, Guandan page only: egg tab icon and lobby mark (an egg with the wild heart), each seat's cards show as an egg with the count on it instead of a red card back, and a bomb lands as a yolk and white splat. On a phone the small "Guandan" tag in the top bar is hidden so the three buttons fit. The link on the blackjack page reads Throwing Eggs.
 
